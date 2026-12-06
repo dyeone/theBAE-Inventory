@@ -9,8 +9,7 @@ import { shortBoxCode } from './boxCode.js';
 //
 // Why not print the stored original page? It's a letter/A4 page and the
 // slip printer is an 80mm roll: scaled to fit, its body text lands near
-// 4 pt. The original stays in Storage for the desk (browser view/print)
-// and the packer's "This iPad" / "document printer" destinations.
+// 4 pt. The original stays in Storage for the desk (browser view/print).
 //
 // Same paper maths as ShippingSlipSheet: 80mm roll, 72mm printable, and
 // the page height is computed from the content so the cutter trims clean.

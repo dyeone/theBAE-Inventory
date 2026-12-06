@@ -16,7 +16,7 @@ import { listingNumber, listingText, listingTag, listingTitle, shownLot, compare
 import { resolveBoxCarrier } from './carrier.js';
 import { CameraScanner } from './CameraScanner.jsx';
 import { PrinterSettingsSheet } from './PrinterSettingsSheet.jsx';
-import { getPrintDests, savePrintDest, printBoxLabel, printBoxTag, printBoxSlip, printPackerUsdaSticker, printPackerUsdaSlip, printItemLabel, getWrapFlow, saveWrapFlow } from './packerPrint.js';
+import { printBoxLabel, printBoxTag, printBoxSlip, printPackerUsdaSticker, printPackerUsdaSlip, printItemLabel, getWrapFlow, saveWrapFlow } from './packerPrint.js';
 import { isNigelBoxId } from './platform.js';
 import { scanMissMessage } from './scanMiss.js';
 import { linkCandidates, isLinkablePlant } from './placeholderLink.js';
@@ -159,10 +159,9 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
   // Desk's manual "extra insulation" marks (migration 0037) — same
   // box-notes poll as notes/holds, so a desk mark lands here within ~8s.
   const [insulationByBox, setInsulationByBox] = useState({});
-  // Label printing at the packing table. Per-device, per-label-type choices
-  // ({ shipping, boxtag } → 'ipad' | 'bridge'); the sheet lets the packer
-  // switch each and fire a test print per type.
-  const [printDests, setPrintDests] = useState(getPrintDests);
+  // Label printing at the packing table: everything prints at the printer
+  // station (packerPrint.js). The printer sheet shows the station's status,
+  // test prints and the wrap flow toggle.
   const [printerSheetOpen, setPrinterSheetOpen] = useState(false);
   // Burrito wrap flow (per device): scanning a plant starts a wrap — the app
   // prints that plant's own label, the packer wraps it in paper and applies
@@ -317,10 +316,10 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
       return Object.keys(next).length === Object.keys(prev).length ? prev : next;
     });
   };
-  // One busy flag across print jobs ('label' | 'tag' | 'itemlabel' | 'slip' | 'usda-sticker' | 'usda-slip' | null):
-  // on the iPad path all flows share the in-page print root, so they must
-  // never run concurrently (the second purge would eat the first job's
-  // pages). Bridge-destined wrap prints skip it — see startWrap.
+  // One busy flag across the box's print buttons ('label' | 'tag' | 'slip' |
+  // 'usda-sticker' | 'usda-slip' | null): shows the spinner on the button that
+  // was tapped and stops a double tap queueing a second copy. Plant-label
+  // prints don't take it — see startWrap / handlePrintPlantLabel.
   const [printing, setPrinting] = useState(null);
   // Manual carrier override per box (shipmentBoxId → 'ups' | 'usps' | null),
   // set at the shipping desk. The packer honors it like the desk does — the
@@ -708,32 +707,16 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
   // Start wrapping: remember the plant and fire its label print. The nonce
   // ties the async print result to THIS wrap — a cancel + rescan of the same
   // plant mints a new wrap, and the old print's late result must not stamp
-  // it. Takes the shared print mutex: on the iPad path two concurrent jobs
-  // purge each other's in-page print root.
+  // it. No print mutex: station jobs queue server-side.
   const startWrap = async (candidate, sku) => {
     // Runs only from scan/tap handlers (which the purity linter can't prove
     // after this refactor); the nonce wants wall-clock uniqueness.
     // eslint-disable-next-line react-hooks/purity
     const nonce = `${Date.now()}-${Math.random()}`;
     if (navigator.vibrate) navigator.vibrate(30);
-    // The mutex protects the iPad's in-page print root; bridge jobs queue
-    // server-side and don't need it — holding it across the bridge poll
-    // (up to 35s on a wedged bridge) would dead-disable the next wrap's
-    // Reprint button.
-    const needMutex = printDests.itemlabel === 'ipad';
-    if (needMutex && printing) {
-      setWrap({ itemId: candidate.id, sku, nonce, print: 'failed' });
-      showToast('Printer is busy — tap Reprint on the wrap card in a moment.', 3500);
-      return;
-    }
     setWrap({ itemId: candidate.id, sku, nonce, print: 'sending' });
-    if (needMutex) setPrinting('itemlabel');
-    try {
-      const ok = await printItemLabel(candidate, printDests.itemlabel, showToast);
-      setWrap(w => (w && w.nonce === nonce ? { ...w, print: ok ? 'sent' : 'failed' } : w));
-    } finally {
-      if (needMutex) setPrinting(null);
-    }
+    const ok = await printItemLabel(candidate, showToast);
+    setWrap(w => (w && w.nonce === nonce ? { ...w, print: ok ? 'sent' : 'failed' } : w));
   };
 
   // Re-pull tracking numbers + holds. Both are set at the shipping desk while
@@ -793,25 +776,24 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
     if (boxId) refreshBoxMeta();
   };
 
-  // Print the open box's shipping label on the packer's chosen printer.
+  // Print the open box's shipping label at the printer station.
   const printActiveLabel = async () => {
     if (!activeBox || printing) return;
     setPrinting('label');
     try {
-      await printBoxLabel(activeBox.id, printDests.shipping, showToast);
+      await printBoxLabel(activeBox.id, showToast);
     } finally {
       setPrinting(null);
     }
   };
 
   // Print the open box's order slip (Nigel's boxes) — goes inside the box
-  // with the plants. Destination per device: desk slip printer (receipt
-  // layout), desk document printer or this iPad (original slip page).
+  // with the plants. Printed at the station's slip printer (receipt layout).
   const printActiveSlip = async () => {
     if (!activeBox || printing) return;
     setPrinting('slip');
     try {
-      await printBoxSlip(activeBox, printDests.slip, showToast);
+      await printBoxSlip(activeBox, showToast);
     } finally {
       setPrinting(null);
     }
@@ -819,13 +801,13 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
 
   // USDA / CA nursery-stock documents for boxes that route through
   // agricultural inspection: the sticker goes on the outside next to the
-  // carrier label, the slip inside. Both are 4×6 and follow the packer's
-  // shipping-label destination.
+  // carrier label, the slip inside. Both are 4×6 and print on the station's
+  // shipping-label printer.
   const printActiveUsdaSticker = async () => {
     if (!activeBox || printing) return;
     setPrinting('usda-sticker');
     try {
-      await printPackerUsdaSticker(activeBox, printDests.shipping, showToast);
+      await printPackerUsdaSticker(activeBox, showToast);
     } finally {
       setPrinting(null);
     }
@@ -834,7 +816,7 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
     if (!activeBox || printing) return;
     setPrinting('usda-slip');
     try {
-      await printPackerUsdaSlip(activeBox, trackingByBox[activeBox.id] || null, printDests.shipping, showToast);
+      await printPackerUsdaSlip(activeBox, trackingByBox[activeBox.id] || null, showToast);
     } finally {
       setPrinting(null);
     }
@@ -846,7 +828,7 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
     if (!activeBox || printing) return;
     setPrinting('tag');
     try {
-      await printBoxTag(activeBox, printDests.boxtag, showToast);
+      await printBoxTag(activeBox, showToast);
     } finally {
       setPrinting(null);
     }
@@ -1137,24 +1119,20 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
   // Manual burrito-label print, per plant. The wrap flow auto-prints on
   // scan, but unmatched placeholders have no barcode to start a wrap,
   // reprints happen, and a station with the wrap flow off still wraps
-  // burritos. Same mutex rule as startWrap: only the iPad path needs it.
+  // burritos.
   const plantPrintBusyRef = useRef(new Set());
   const handlePrintPlantLabel = async (item) => {
     // Per-item in-flight guard: the bridge path has no busy state or
     // success toast, and its job can take tens of seconds — an impatient
     // re-tap would queue a duplicate label.
     if (plantPrintBusyRef.current.has(item.id)) { showToast('Already printing that label…', 2000); return; }
-    const needMutex = printDests.itemlabel === 'ipad';
-    if (needMutex && printing) { showToast('Printer is busy — try again in a moment', 2500); return; }
     const num = listingTag(item, '');
     showToast(`Printing label${num ? ` ${num}` : ''}…`, 1800);
     plantPrintBusyRef.current.add(item.id);
-    if (needMutex) setPrinting('itemlabel');
     try {
-      await printItemLabel(item, printDests.itemlabel, showToast);
+      await printItemLabel(item, showToast);
     } finally {
       plantPrintBusyRef.current.delete(item.id);
-      if (needMutex) setPrinting(null);
     }
   };
 
@@ -1584,7 +1562,6 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
         : receivingOpen
         ? <ReceivingPane
             key={activeBrand}
-            printDest={printDests.itemlabel}
             showToast={showToast}
             onClose={() => setReceivingOpen(false)}
             onChanged={refreshIncomingPos}
@@ -1800,8 +1777,6 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
       )}
       {printerSheetOpen && (
         <PrinterSettingsSheet
-          dests={printDests}
-          onDestChange={(kind, d) => { savePrintDest(kind, d); setPrintDests(p => ({ ...p, [kind]: d })); }}
           wrapFlow={wrapFlow}
           onWrapFlowChange={(on) => { saveWrapFlow(on); setWrapFlow(on); }}
           onClose={() => setPrinterSheetOpen(false)}

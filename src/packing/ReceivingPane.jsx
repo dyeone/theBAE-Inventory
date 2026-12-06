@@ -28,7 +28,7 @@ import { printItemLabels } from './packerPrint.js';
 // in api/purchase-orders.js, so the limit holds even off this UI.
 const MAX_PER_RECEIVE = 500;
 
-export function ReceivingPane({ printDest, showToast, onClose, onChanged }) {
+export function ReceivingPane({ showToast, onClose, onChanged }) {
   const [pos, setPos] = useState(null);          // ordered POs (null = loading)
   const [activePoId, setActivePoId] = useState(null);
   const [detail, setDetail] = useState(null);    // { po, lines } for activePoId
@@ -177,7 +177,7 @@ export function ReceivingPane({ printDest, showToast, onClose, onChanged }) {
     setCountByLine(prev => ({ ...prev, [line.id]: undefined }));
     // Labels are the packer's physical critical path — start printing
     // immediately; the refreshes ride along in parallel.
-    const printPromise = printItemLabels(created, printDest, showToast);
+    const printPromise = printItemLabels(created, showToast);
     try {
       await refreshDetail(poId);
       onChanged?.();
@@ -199,7 +199,7 @@ export function ReceivingPane({ printDest, showToast, onClose, onChanged }) {
     busyRef.current = line.id;
     setBusyLine(line.id);
     try {
-      const ok = await printItemLabels(batch, printDest, showToast);
+      const ok = await printItemLabels(batch, showToast);
       if (ok) showToast?.(`Reprinting ${batch.length} label${batch.length === 1 ? '' : 's'}`, 2000);
     } finally {
       busyRef.current = null;
