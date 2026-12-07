@@ -49,6 +49,24 @@ driver sends (`mac-app/bridge/tspl.js`). The CUPS queues on the Pi are raw.
 Nothing changes on the iPads — they keep printing to **Shipping desk
 printers**.
 
+## Print from a Mac (labels bought on another website)
+
+A label bought on UPS, USPS, Pirate Ship or any other site can print at the
+station straight from a Mac's print dialog. Once per Mac (same network as
+the Pi, with the D530 Pro driver installed), in Terminal:
+
+    bash pi/mac-printers.sh
+
+It adds **Shipping label 4x6 (printer station)** and **Small label 2x1
+(printer station)**. Then: buy the label in the 4×6 (thermal) format, open
+it, press ⌘P, pick *Shipping label 4x6 (printer station)*, print. The Mac's
+driver makes the printer language; the Pi passes it to the printer. If the
+Pi ever gets a new address, run the script again.
+
+The Pi side is part of `sudo thebae-printers` (or just `sudo thebae-printers
+--share`): the label queues accept jobs from this network only and are not
+announced, so no Mac or iPad adds them by itself with the wrong driver.
+
 ## Day to day
 
 | | |
@@ -59,6 +77,7 @@ printers**.
 | Test labels | `sudo thebae-printers --test` |
 | Restart the bridge | `sudo systemctl restart thebae-bridge` |
 | Darkness (0–15, shipping default 2) | edit `SHIPPING_DENSITY` / `LABEL_DENSITY` in `/etc/thebae-bridge/bridge.env`, then restart |
+| A Mac can't print to the station | on the Pi `sudo thebae-printers --share`, then on the Mac `bash pi/mac-printers.sh` |
 | Pi down for a while, print from a Mac | turn *Labels print only at the printer station* off (Shipping Settings), set that Mac's role to Printer or Everything |
 
 The bridge starts at boot, restarts itself if it stops, and pulls the latest
