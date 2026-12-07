@@ -12,6 +12,13 @@
 #
 # Usage:  sudo thebae-printers          set up (or redo) the queues
 #         sudo thebae-printers --test   just print a test label on each
+#         sudo thebae-printers --share  just let Macs on this network print
+#
+# Macs on the same network can print to both queues too (pi/mac-printers.sh
+# adds them on a Mac): the Mac's own D530 Pro driver makes the printer
+# language, the raw queue here passes it through. Only this network may
+# print, and the queues are not announced, so no device picks them up by
+# itself with the wrong driver.
 
 set -euo pipefail
 
@@ -48,12 +55,36 @@ print_tests() {
   return 0
 }
 
+# Accept print jobs from this network (not just from the Pi itself):
+# listen on port 631, allow the local network, never exit when idle (cupsd
+# would otherwise stop listening after a minute), don't announce the queues.
+cupsctl_retry() { # each cupsctl restarts cupsd; the next one retries until it's back
+  local _
+  for _ in $(seq 1 20); do cupsctl "$@" 2>/dev/null && return 0; sleep 1; done
+  fail "Couldn't change the CUPS settings (cupsctl $*) — check: systemctl status cups"
+}
+
+share_on_lan() {
+  cupsctl_retry --share-printers IdleExitTimeout=0
+  cupsctl_retry Browsing=No
+  local q
+  for q in "$SHIP_Q" "$LABEL_Q"; do
+    lpstat -p "$q" >/dev/null 2>&1 && lpadmin -p "$q" -o printer-is-shared=true
+  done
+  say "  ✓ Macs on this network can print to the label printers (pi/mac-printers.sh on the Mac)"
+}
+
 if [ "${1:-}" = "--test" ]; then
   print_tests
   exit 0
 fi
 
 systemctl is-active --quiet cups || systemctl start cups
+
+if [ "${1:-}" = "--share" ]; then
+  share_on_lan
+  exit 0
+fi
 
 # USB printers whose name says D530 (lpinfo lists e.g.
 # usb://Unknown/D530%20Pro?serial=Q750E63K7670006).
@@ -64,8 +95,8 @@ find_d530() {
 serial_of() { printf '%s' "$1" | sed -n 's/.*[?&]serial=\([^&]*\).*/\1/p'; }
 
 make_queue() { # name uri description
-  lpadmin -p "$1" -E -v "$2" -m raw -D "$3" -L "theBAE printer station" -o printer-is-shared=false 2>/dev/null \
-    || lpadmin -p "$1" -E -v "$2" -D "$3" -L "theBAE printer station" -o printer-is-shared=false
+  lpadmin -p "$1" -E -v "$2" -m raw -D "$3" -L "theBAE printer station" -o printer-is-shared=true 2>/dev/null \
+    || lpadmin -p "$1" -E -v "$2" -D "$3" -L "theBAE printer station" -o printer-is-shared=true
   cupsenable "$1" 2>/dev/null || true
   cupsaccept "$1" 2>/dev/null || true
   say "  ✓ $1 → printer serial $(serial_of "$2")"
@@ -123,6 +154,7 @@ esac
 say "→ Setting up print queues"
 [ -n "$SHIP_URI" ]  && make_queue "$SHIP_Q"  "$SHIP_URI"  "D530 Pro — 4x6 shipping labels"
 [ -n "$LABEL_URI" ] && make_queue "$LABEL_Q" "$LABEL_URI" "D530 Pro — 2x1 stickers"
+share_on_lan
 
 if have_tty; then
   a=$(ask "→ Print a test label on each printer now? [Y/n] ")
