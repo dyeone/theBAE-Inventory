@@ -5,11 +5,9 @@ import { api } from '../api.js';
 import { MediaEditor } from './MediaEditor.jsx';
 import { IN_POOL, ON_WEBSITE, onWebsite, shopifyBadge, money, openEvents, isWebsiteSale } from './pools.js';
 import { EventChoices } from './EventChoices.jsx';
+import { canGoLive } from '../sales/liveStatus.js';
 
 const TONE_TEXT = { ok: 'text-green-700', wait: 'text-gray-600', warn: 'text-amber-700', error: 'text-red-700' };
-
-// Statuses a sale event takes (api/_lib/pool.js EVENT_STATUSES).
-const EVENT_STATUSES = ['available', 'listed'];
 
 // One plant's For Sale details: its photos and videos (shoot or pick on the
 // phone — they upload in the background), price, the team's note on it, the
@@ -34,7 +32,8 @@ export function PlantSheet({
   const events = useMemo(() => openEvents(sales), [sales]);
   const openEvent = item.saleId && openSaleIds.has(item.saleId) ? events.find((s) => s.id === item.saleId) || null : null;
   const badge = web ? shopifyBadge(item, pausedSaleIds, shopifyConnected) : null;
-  const eventable = EVENT_STATUSES.includes(item.status);
+  // Statuses a sale event takes (api/_lib/pool.js EVENT_STATUSES).
+  const eventable = canGoLive(item.status);
 
   // Into an event (moving it out of the one it's in, on purpose), or out.
   const pickEvent = async (saleId) => {

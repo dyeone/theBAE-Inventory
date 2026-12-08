@@ -1,5 +1,6 @@
 // For Sale tab rules on the client side. The server (api/_lib/pool.js,
 // api/_lib/shopify.js) is authoritative; these mirror it for display.
+import { canGoLive } from '../sales/liveStatus.js';
 
 // ONE pool (2026-11-19). A plant's salePool says whether it's also on the
 // website (the values predate the single pool; see api/_lib/pool.js):
@@ -162,7 +163,7 @@ export function ymd(d) {
 
 // A Facebook post body for an event's plants: code, name, price per line.
 // Still in the event (not sold, not boxed) — the ones that can be taken out.
-export const isUnsoldInEvent = (i) => ['available', 'listed'].includes(i.status) && !i.shipmentBoxId && !i.deletedAt;
+export const isUnsoldInEvent = (i) => canGoLive(i.status) && !i.shipmentBoxId && !i.deletedAt;
 
 export function facebookPost(sale, items) {
   const lines = [...items]

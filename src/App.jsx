@@ -1495,6 +1495,7 @@ function StaffOrAdminInventory() {
             species={species}
             onReloadSellers={reloadSellers}
             onPrintLabels={(labels) => { if (labels.length) setLabelItems(labels); }}
+            canTransfer={isAdmin && (currentUser.brandIds || []).some((b) => b !== activeBrand)}
             onStageItems={async (updates) => {
               // Functional updater so rapid back-to-back quick-add scans
               // compose instead of overwriting each other (each call merging a

@@ -6,6 +6,7 @@ import {
 import { api } from '../api.js';
 import { saleWeek, blockStart, blockEnd } from './lotBlock.js';
 import { PRICE_BUCKETS } from '../constants.js';
+import { canGoLive } from './liveStatus.js';
 
 export function LineupBuilder({ sale, items, onSave, onClose }) {
   // The lot week whose 200-number block this sale's numbers belong in.
@@ -40,7 +41,7 @@ export function LineupBuilder({ sale, items, onSave, onClose }) {
       if (sel && sel.kind !== activeTab) return false;
       if (i.saleId === sale.id) return true;
       if (i.saleId && i.saleId !== sale.id) return false;
-      if (!['available', 'listed'].includes(i.status)) return false;
+      if (!canGoLive(i.status)) return false;
       if (sale.itemTypes === 'tc' && i.type !== 'tc') return false;
       if (sale.itemTypes === 'plant' && i.type !== 'plant') return false;
       return true;

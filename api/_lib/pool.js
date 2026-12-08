@@ -19,8 +19,9 @@ import { refreshPhotoUrls } from './itemPhotos.js';
 export const POOLS = ['palmstreet', 'shopify'];
 // A plant can join a pool while it's in stock and in no box.
 export const FOR_SALE_STATUSES = ['available', 'listed', 'acclimated'];
-// Sale events take what the Pre Sale tab takes.
-const EVENT_STATUSES = ['available', 'listed'];
+// Sale events take what the Pre Sale tab takes (src/sales/liveStatus.js):
+// in stock, plants in acclimation included.
+const EVENT_STATUSES = ['available', 'listed', 'acclimated'];
 const MAX_IDS = 500;
 
 const fail = (status, message) => { const e = new Error(message); e.status = status; return e; };
