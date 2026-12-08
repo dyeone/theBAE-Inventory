@@ -11,6 +11,7 @@ import { SellerIntakeModal } from './SellerIntakeModal.jsx';
 import { BulkPhotoAssignModal } from './BulkPhotoAssignModal.jsx';
 import { LineupImportModal } from './LineupImportModal.jsx';
 import { playScanSound, primeScanSounds } from './scanSounds.js';
+import { otherBrandScan } from './otherBrandScan.js';
 
 // Pre Sale — stage individual inventory items into an upcoming sale event's
 // lineup by SKU (scan or type), fill in their Palmstreet listing details
@@ -81,7 +82,7 @@ function numOrNull(v) {
 export function PreSaleTab({
   sales, items, showToast, onStageItems, onItemsChanged,
   isBae, sellers = [], varieties = [], species = [], onIntakeSeller, onManageSellers,
-  onPrintLabels,
+  onPrintLabels, canTransfer = false,
 }) {
   const openSales = useMemo(
     () => sales.filter(s => s.status !== 'closed').slice().sort((a, b) => saleSortKey(a) - saleSortKey(b)),
@@ -424,7 +425,7 @@ export function PreSaleTab({
     // Unlock audio while still inside the click / Enter that got us here —
     // the cue only plays after the save, which browsers don't count as one.
     if (quickAdd) primeScanSounds();
-    if (!saleId) { flash('error', 'Pick a sale event first'); cue(false); return; }
+    if (!saleId) { flash('error', 'Pick a sale event first'); cue(false); return false; }
     const elig = eligibleToAdd(it);
     if (!elig.ok) {
       if (elig.code === 'staged') {
@@ -432,7 +433,9 @@ export function PreSaleTab({
         // reopen it to edit.
         if (quickAdd) { flash('ok', `${it.sku} already staged`); cue(true); }
         else { markAdded(it.id); flash('ok', `Editing ${it.sku}`); }
-      } else if (elig.code === 'other-sale') {
+        return true;
+      }
+      if (elig.code === 'other-sale') {
         // Staged on another live — scanning it here means the operator wants
         // it HERE, so move it without breaking the scan rhythm to ask. The
         // amber notice names the sale it left so a mis-scan is visible and
@@ -446,9 +449,13 @@ export function PreSaleTab({
           flash('move', `Moved ${it.sku} here — was on ${otherName}`);
           cue(true);
           if (quickAdd) setTimeout(() => scanRef.current?.focus(), 0);
-        } else cue(false);
-      } else { flash('error', elig.reason); cue(false); }
-      return;
+          return true;
+        }
+        cue(false);
+        return false;
+      }
+      flash('error', elig.reason); cue(false);
+      return false;
     }
     if (quickAdd) {
       // Stage at the flat price, leave the editor closed, keep scanning.
@@ -457,10 +464,58 @@ export function PreSaleTab({
         flash('ok', `Added ${it.sku} · $${QUICK_ADD_PRICE}`);
         cue(true);
         setTimeout(() => scanRef.current?.focus(), 0);
-      } else cue(false);
-    } else if (await assign(it, saleId)) {
-      markAdded(it.id); flash('ok', `Added ${it.sku}`);
+        return true;
+      }
+      cue(false);
+      return false;
     }
+    if (await assign(it, saleId)) {
+      markAdded(it.id); flash('ok', `Added ${it.sku}`);
+      return true;
+    }
+    return false;
+  };
+
+  // A SKU this page's list doesn't have: ask the server. It may be a plant
+  // of ours added since the page loaded, or the other brand's plant — which
+  // an admin's scan moves here (items action=transfer, reason 'sale') and
+  // stages, like the live scanner does. Returns false when no brand has it.
+  const addFromServer = async (code) => {
+    if (!saleId) return false;
+    let found;
+    try {
+      found = await api.lookupSkuAcrossBrands(code);
+    } catch {
+      return false;
+    }
+    const plan = otherBrandScan(found, { canMove: canTransfer, check: eligibleToAdd });
+    if (plan.kind === 'none') return false;
+    if (plan.kind === 'blocked') { flash('error', plan.message); cue(false); return true; }
+    if (plan.kind === 'ours') {
+      try { await onItemsChanged?.(); } catch { /* the 8s poll catches up */ }
+      await addItem(plan.item);
+      return true;
+    }
+    setMsg({ type: 'move', text: `Moving ${plan.item.sku} from ${plan.from}…` });
+    let moved;
+    try {
+      moved = await api.transferItem({ itemId: plan.item.id, fromBrandId: plan.item.brandId, reason: 'sale', saleId });
+    } catch (e) {
+      flash('error', `${plan.item.sku} is ${plan.from}'s plant but couldn't be moved: ${e.message || 'network error'}`);
+      cue(false);
+      return true;
+    }
+    // Pull the moved plant into the list (it is this brand's now) so the
+    // lineup shows it as soon as it's staged.
+    try { await onItemsChanged?.(); } catch { /* the 8s poll catches up */ }
+    const it = moved.item;
+    if (await addItem(it)) {
+      const left = moved.fromSale ? ` (left ${plan.from}'s lineup${moved.fromSale.name ? ` “${moved.fromSale.name}”` : ''})` : '';
+      flash('move', moved.relabel
+        ? `Moved from ${plan.from} — now ${it.sku}: its old SKU was taken here, print it a new label${left}`
+        : `Moved ${it.sku} from ${plan.from} and added it${left}`);
+    }
+    return true;
   };
 
   const addBySku = async (raw) => {
@@ -468,7 +523,10 @@ export function PreSaleTab({
     if (!code) return;
     if (quickAdd) primeScanSounds();
     const found = items.find(i => i.sku?.toLowerCase() === code.toLowerCase());
-    if (!found) { flash('error', `No SKU "${code}" in inventory`); cue(false); return; }
+    if (!found) {
+      if (await addFromServer(code)) return;
+      flash('error', `No SKU "${code}" in inventory`); cue(false); return;
+    }
     await addItem(found);
   };
 

@@ -38,7 +38,7 @@ export function SalesView({
   onEvaluateSale, onViewReport, evalVersion, evalSaleIds,
   activeBrand, sellers = [], varieties = [], species = [],
   onManageSellers, onSellerSettlement, onIntakeSeller, onReloadSellers,
-  onPrintLabels,
+  onPrintLabels, canTransfer = false,
 }) {
   const [tab, setTab] = useState('active');
   // TikTok live setup modal (bulk-load TC per PO + Seller Center export).
@@ -163,6 +163,7 @@ export function SalesView({
           onManageSellers={onManageSellers}
           onReloadSellers={onReloadSellers}
           onPrintLabels={onPrintLabels}
+          canTransfer={canTransfer}
         />
       ) : visible.length === 0 ? (
         <div className="bg-white rounded-xl border border-gray-200 p-12 text-center">
