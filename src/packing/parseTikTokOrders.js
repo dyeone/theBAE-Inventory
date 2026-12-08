@@ -28,7 +28,7 @@ const SKU_SHAPE = /^(?:[A-Za-z]{1,8}-){0,2}[A-Za-z]{2,8}-(\d+|[A-Za-z]\d{3})$/; 
 export function parseTikTokOrders(rows, inventoryItems) {
   if (!Array.isArray(rows) || rows.length === 0) return [];
 
-  // Suffix (digits, or A001-style after 9999) → full inventory SKU. Prefer a fresh (available/listed)
+  // Suffix (digits, or A001-style after 9999) → full inventory SKU. Prefer a fresh (in-stock)
   // row when a suffix somehow appears twice (e.g. a consignment SKU that
   // wraps a base one) — that's the row apply would mark sold.
   const skuBySuffix = new Map();
@@ -36,7 +36,7 @@ export function parseTikTokOrders(rows, inventoryItems) {
     if (i.deletedAt || !i.sku) continue;
     const m = SKU_SHAPE.exec(String(i.sku).trim());
     if (!m) continue;
-    const fresh = i.status === 'available' || i.status === 'listed';
+    const fresh = i.status === 'available' || i.status === 'listed' || i.status === 'acclimated';
     const prev = skuBySuffix.get(m[1].toUpperCase());
     if (!prev || (fresh && !prev.fresh)) {
       skuBySuffix.set(m[1].toUpperCase(), { sku: String(i.sku).trim().toUpperCase(), fresh });

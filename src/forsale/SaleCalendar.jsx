@@ -1,6 +1,7 @@
 import { useMemo, useState, lazy, Suspense } from 'react';
 import { ChevronLeft, ChevronRight, Plus, Download, Copy, X, Loader2, Search, Video } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
+import { canGoLive } from '../sales/liveStatus.js';
 import { eventStyle, saleDay, ymd, money, isForSale, facebookPost, eventHolds, isUnsoldInEvent, photosOf } from './pools.js';
 
 const SaleFormModal = lazy(() => import('../sales/SaleFormModal.jsx').then((m) => ({ default: m.SaleFormModal })));
@@ -304,7 +305,7 @@ function EventPicker({ sale, items, sales, onClose, onAdd }) {
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
     return (items || [])
-      .filter((i) => i.salePool && isForSale(i) && ['available', 'listed'].includes(i.status) && i.saleId !== sale.id)
+      .filter((i) => i.salePool && isForSale(i) && canGoLive(i.status) && i.saleId !== sale.id)
       .filter((i) => !s || [i.sku, i.name, i.saleCode, i.variety, i.listingDetails?.title].some((f) => String(f || '').toLowerCase().includes(s)))
       .sort((a, b) => String(a.saleCode || '').localeCompare(String(b.saleCode || '')));
   }, [items, q, sale.id]);

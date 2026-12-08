@@ -12,6 +12,7 @@ import { BulkPhotoAssignModal } from './BulkPhotoAssignModal.jsx';
 import { LineupImportModal } from './LineupImportModal.jsx';
 import { playScanSound, primeScanSounds } from './scanSounds.js';
 import { otherBrandScan } from './otherBrandScan.js';
+import { canGoLive } from './liveStatus.js';
 
 // Pre Sale — stage individual inventory items into an upcoming sale event's
 // lineup by SKU (scan or type), fill in their Palmstreet listing details
@@ -361,8 +362,8 @@ export function PreSaleTab({
     // Status first: a sold plant still carries this sale's id (it keeps its
     // attribution) but is no longer in the list — "already staged" would
     // send the operator looking for a row that isn't there.
-    if (!['available', 'listed'].includes(it.status)) {
-      return { ok: false, code: 'status', reason: `${it.sku} is ${it.status}, not available` };
+    if (!canGoLive(it.status)) {
+      return { ok: false, code: 'status', reason: `${it.sku} is ${it.status}, not in stock` };
     }
     if (cur === saleId) return { ok: false, code: 'staged', reason: 'Already staged' };
     // Type gate before the other-sale check so an auto-move can never pull a
