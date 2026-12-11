@@ -7,6 +7,7 @@ import { api } from '../api.js';
 import { saleWeek, blockStart, blockEnd } from './lotBlock.js';
 import { PRICE_BUCKETS } from '../constants.js';
 import { canGoLive } from './liveStatus.js';
+import { stampStaged } from './lineupOrder.js';
 
 export function LineupBuilder({ sale, items, onSave, onClose }) {
   // The lot week whose 200-number block this sale's numbers belong in.
@@ -233,15 +234,21 @@ export function LineupBuilder({ sale, items, onSave, onClose }) {
       return;
     }
 
+    // Plants already in this lineup keep their place; ones joining it now go
+    // below them (stagedAt = now, lineupOrder.js) — the lineup never reorders.
+    const inSale = new Set(items.filter(i => i.saleId === sale.id).map(i => i.id));
+    const joining = [];
     const updates = [];
     Object.entries(selected).forEach(([id, meta]) => {
-      updates.push({
+      const row = {
         id,
         saleId: sale.id,
         lotNumber: meta.kind === 'giveaway' ? null : (meta.lotNumber || null),
         lotKind: meta.kind,
-      });
+      };
+      if (inSale.has(id)) updates.push(row); else joining.push(row);
     });
+    updates.push(...stampStaged(joining));
     items.filter(i => i.saleId === sale.id && !selected[i.id]).forEach(i => {
       updates.push({ id: i.id, saleId: null, lotNumber: null, lotKind: 'sale' });
     });

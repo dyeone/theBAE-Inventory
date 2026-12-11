@@ -3,6 +3,7 @@ import { PackageOpen, Download, Check, Loader2, AlertCircle, FileSpreadsheet } f
 import { api } from '../api.js';
 import { Modal } from '../ui/Modal.jsx';
 import { groupTcForListing, downloadTikTokXlsx, downloadTikTokCsv } from './tiktokExport.js';
+import { stampStaged } from './lineupOrder.js';
 
 // TikTok live setup for a sale: TikTok lives sell TC, and TC arrives by
 // the purchase order — so inventory loads in bulk per PO (every TC item
@@ -92,9 +93,9 @@ export function TikTokLiveModal({ sale, sales = [], items, speciesById, showToas
       // stealing from a closed sale is safe (nothing lists from it), and
       // the lot reset matches the staging invariant.
       if (poPreview.reclaim.length) {
-        await api.upsertItems(poPreview.reclaim.map(i => ({
+        await api.upsertItems(stampStaged(poPreview.reclaim.map(i => ({
           id: i.id, saleId: sale.id, lotKind: 'sale', lotNumber: null,
-        })));
+        }))));
         got += poPreview.reclaim.length;
       }
       onItemsChanged?.();
