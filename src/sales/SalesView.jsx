@@ -104,15 +104,15 @@ export function SalesView({
               <Music2 className="w-4 h-4 text-cyan-300" /> TikTok Orders
             </button>
           )}
-          {isBae && (
-            <button
-              onClick={onManageSellers}
-              title="Manage consignment sellers — their plants can be added to any event"
-              className="flex items-center gap-1.5 px-4 py-2.5 bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 active:bg-emerald-100 text-sm font-medium rounded-lg"
-            >
-              <Users className="w-4 h-4" /> Sellers
-            </button>
-          )}
+          {/* Consignment sellers — every brand (bae-gin since 2026-12-13); the
+              server keeps each brand's sellers separate. */}
+          <button
+            onClick={onManageSellers}
+            title="Manage consignment sellers — their plants can be added to any event"
+            className="flex items-center gap-1.5 px-4 py-2.5 bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 active:bg-emerald-100 text-sm font-medium rounded-lg"
+          >
+            <Users className="w-4 h-4" /> Sellers
+          </button>
           <button onClick={onCreate} className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-sm font-medium rounded-lg">
             <Plus className="w-4 h-4" /> New Sale Event
           </button>
@@ -395,7 +395,7 @@ function SaleCard({
           </button>
         )}
       </div>
-      {isBae && sellerCount > 0 && (
+      {sellerCount > 0 && (
         <div className="mt-2 flex">
           <button
             onClick={onSellerSettlement}
