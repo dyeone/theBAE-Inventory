@@ -13,6 +13,7 @@ import { LineupImportModal } from './LineupImportModal.jsx';
 import { playScanSound, primeScanSounds } from './scanSounds.js';
 import { otherBrandScan } from './otherBrandScan.js';
 import { canGoLive } from './liveStatus.js';
+import { lotNum, compareLineup, stampStaged } from './lineupOrder.js';
 
 // Pre Sale — stage individual inventory items into an upcoming sale event's
 // lineup by SKU (scan or type), fill in their Palmstreet listing details
@@ -51,13 +52,6 @@ function saleSortKey(s) {
 function skuNum(sku) {
   const m = /-(\d+)\s*$/.exec(sku || '');
   return m ? parseInt(m[1], 10) : -1;
-}
-
-// A plant's live lineup position (its lotNumber), or null if not yet numbered.
-// lotNumber is stored as text, so parse it; only positive integers count.
-function lotNum(item) {
-  const n = parseInt(item?.lotNumber, 10);
-  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 // A Validate Sales / slip-import placeholder: a sold line the system minted to
@@ -202,15 +196,15 @@ export function PreSaleTab({
     setAddedOrder(o => (o.includes(id) ? o : [...o, id]));
   };
 
-  // Seller-consignment intake creates its plants through a different path than
-  // scanning, so they never entered addedOrder and the sort treated them as
-  // prior-session rows (floating them above this session's scans). Register the
-  // new ids here so an intake batch appends at the bottom in add-order, like a
-  // scan. onIntakeSeller returns the server-assigned ids of the created rows.
+  // New plant (own or a seller's consignment) and lineup-sheet imports create
+  // their plants straight into the lineup. They join it now, like a scan: the
+  // batch is stamped with stagedAt in the order typed, so it appends at the
+  // bottom (lineupOrder.js stampStaged). The ids also go into addedOrder for
+  // this session. onIntakeSeller returns the server-assigned ids.
   const handleIntake = async (payloads, { print = false } = {}) => {
     // No optional-chaining: if the handler is ever unwired, let it throw so the
     // modal surfaces the error rather than showing a false "Added" success.
-    const res = await onIntakeSeller(payloads);
+    const res = await onIntakeSeller(stampStaged(payloads));
     // Tolerate both contracts: the current { ids, rows } and the legacy bare
     // ids array (a stale deploy of App while this chunk is fresh).
     const ids = Array.isArray(res) ? res : (res?.ids || []);
@@ -257,12 +251,9 @@ export function PreSaleTab({
 
   const staged = useMemo(() => {
     if (!saleId) return [];
-    // Fixed lineup order: plants with a lot number come first in numeric order
-    // (that's the live lineup — 1..N). Un-numbered plants collect below in
-    // STAGING order — stagedAt (0042) persists the scan sequence across
-    // sessions and devices; rows staged before the column existed read as
-    // epoch and keep the old placement (session rank, then numeric-aware SKU
-    // order). Same placement whether Quick add is on or off.
+    // Fixed lineup order (lineupOrder.js): numbered plants first in number
+    // order, un-numbered below in the order they joined the lineup. Same
+    // placement whether Quick add is on or off.
     const rank = (id) => addedOrder.indexOf(id); // -1 = staged before this session
     return items
       .filter(it => (it.id in override ? override[it.id] : it.saleId) === saleId)
@@ -273,18 +264,7 @@ export function PreSaleTab({
       // placeholder that slipped in (one did, numbered "4" from a "4 pc …"
       // title) sorted to the top and shifted every number below it.
       .filter(it => !LEFT_THE_BENCH.has(it.status) && !isPlaceholder(it))
-      .sort((a, b) => {
-        const la = lotNum(a), lb = lotNum(b);
-        if (la != null && lb != null) return la - lb;
-        if (la != null) return -1;
-        if (lb != null) return 1;
-        const ta = a.stagedAt ? Date.parse(a.stagedAt) : 0;
-        const tb = b.stagedAt ? Date.parse(b.stagedAt) : 0;
-        if (ta !== tb) return ta - tb;
-        const ra = rank(a.id), rb = rank(b.id);
-        if (ra !== rb) return ra - rb;
-        return (a.sku || '').localeCompare(b.sku || '', undefined, { numeric: true });
-      });
+      .sort((a, b) => compareLineup(a, b, rank));
   }, [items, saleId, override, addedOrder]);
 
   // Plain click toggles one row; shift-click extends from the last row

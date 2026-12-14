@@ -760,14 +760,18 @@ export default wrap(async (req, res) => {
           const e = new Error('saleId required'); e.status = 400; throw e;
         }
         // lotKind/lotNumber reset matches every other staging path's
-        // invariant: staging must start un-numbered.
+        // invariant: staging must start un-numbered. stagedAt = now: they join
+        // the lineup now, so they go below what's already there — never above
+        // (src/sales/lineupOrder.js).
+        const now = new Date().toISOString();
         const { data: claimed, error } = await supabase
           .from('inventory_items')
           .update({
             saleId,
             lotKind: 'sale',
             lotNumber: null,
-            modifiedAt: new Date().toISOString(),
+            stagedAt: now,
+            modifiedAt: now,
             modifiedBy: user.displayName,
           })
           .eq('brandId', brandId)
