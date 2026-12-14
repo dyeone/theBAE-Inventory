@@ -724,8 +724,8 @@ function StaffOrAdminInventory() {
         setCareCalendars(Array.isArray(cals) ? cals : []);
       } catch { /* none yet */ }
 
-      // Consignment sellers (BAE) — best-effort and isolated: an older API or
-      // an un-migrated brand just leaves an empty list (Folia has no sellers).
+      // Consignment sellers (this brand's — BAE and bae-gin each have their
+      // own) — best-effort and isolated: an older API just leaves an empty list.
       try {
         const ss = await api.getSellers();
         setSellers(Array.isArray(ss) ? ss : []);

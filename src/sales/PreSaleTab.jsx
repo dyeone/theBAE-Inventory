@@ -832,7 +832,7 @@ export function PreSaleTab({
               disabled={!sale || sale?.itemTypes === 'tc'}
               title={sale?.itemTypes === 'tc'
                 ? 'This sale is TC only — the import makes plants'
-                : `Import this live's lineup from a CSV/XLSX (index + name per row) — new plants with auto SKUs, numbered as the sheet says, staged into this event${isBae && sellers.length ? '. Our own plants, or a consignment seller\u2019s when you pick one' : ''}`}
+                : `Import this live's lineup from a CSV/XLSX (index + name per row) — new plants with auto SKUs, numbered as the sheet says, staged into this event${sellers.length ? '. Our own plants, or a consignment seller\u2019s when you pick one' : ''}`}
               className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 active:bg-emerald-200 disabled:opacity-40"
             >
               <Upload className="w-4 h-4" /> Import CSV
@@ -841,70 +841,69 @@ export function PreSaleTab({
         </div>
       </div>
 
-      {/* Seller consignment (BAE) — intake another seller's plants into this event */}
-      {isBae && (
-        <div className="bg-white rounded-xl border border-amber-200 p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-gray-900">
-              <Users className="w-4 h-4 text-amber-600" /> Seller consignment
-            </h3>
-            <button
-              onClick={onManageSellers}
-              className="text-xs font-medium text-emerald-700 hover:underline"
+      {/* Seller consignment — intake another seller's plants into this event.
+          Every brand has its own sellers (BAE, and bae-gin since 2026-12-13). */}
+      <div className="bg-white rounded-xl border border-amber-200 p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="flex items-center gap-1.5 text-sm font-semibold text-gray-900">
+            <Users className="w-4 h-4 text-amber-600" /> Seller consignment
+          </h3>
+          <button
+            onClick={onManageSellers}
+            className="text-xs font-medium text-emerald-700 hover:underline"
+          >
+            Manage sellers
+          </button>
+        </div>
+        {sellers.length === 0 ? (
+          <p className="text-sm text-gray-500">
+            No sellers yet. <button onClick={onManageSellers} className="text-emerald-700 font-medium hover:underline">Add a seller</button> to intake their plants on consignment.
+          </p>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <select
+              value={addSellerId}
+              onChange={(e) => setAddSellerId(e.target.value)}
+              className="input flex-1"
             >
-              Manage sellers
+              <option value="">Choose a seller…</option>
+              {sellers.map(s => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
+            </select>
+            <button
+              onClick={() => { const s = sellerById.get(addSellerId); if (s) setIntakeSeller(s); }}
+              disabled={!addSellerId || !sale}
+              className="flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium rounded-lg bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white disabled:bg-gray-200 disabled:text-gray-400"
+            >
+              <Sprout className="w-4 h-4" /> Add plants
+            </button>
+            <button
+              onClick={() => { if (sellerById.has(addSellerId)) setLineupImport({ sellerId: addSellerId }); }}
+              disabled={!addSellerId || !sale || sale?.itemTypes === 'tc'}
+              title={sale?.itemTypes === 'tc'
+                ? 'This sale is TC only — the import makes plants'
+                : (addSellerId
+                  ? `Import ${sellerById.get(addSellerId)?.name || 'this seller'}'s lineup from a CSV/XLSX (index + name per row) — consignment plants with ${sellerById.get(addSellerId)?.code || 'seller'}-coded SKUs, numbered as the sheet says, staged into this event`
+                  : 'Choose a seller first')}
+              className="flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium rounded-lg border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 active:bg-amber-200 disabled:border-gray-200 disabled:bg-gray-100 disabled:text-gray-400"
+            >
+              <Upload className="w-4 h-4" /> Import CSV
             </button>
           </div>
-          {sellers.length === 0 ? (
-            <p className="text-sm text-gray-500">
-              No sellers yet. <button onClick={onManageSellers} className="text-emerald-700 font-medium hover:underline">Add a seller</button> to intake their plants on consignment.
-            </p>
-          ) : (
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-              <select
-                value={addSellerId}
-                onChange={(e) => setAddSellerId(e.target.value)}
-                className="input flex-1"
-              >
-                <option value="">Choose a seller…</option>
-                {sellers.map(s => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
-              </select>
-              <button
-                onClick={() => { const s = sellerById.get(addSellerId); if (s) setIntakeSeller(s); }}
-                disabled={!addSellerId || !sale}
-                className="flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium rounded-lg bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white disabled:bg-gray-200 disabled:text-gray-400"
-              >
-                <Sprout className="w-4 h-4" /> Add plants
-              </button>
-              <button
-                onClick={() => { if (sellerById.has(addSellerId)) setLineupImport({ sellerId: addSellerId }); }}
-                disabled={!addSellerId || !sale || sale?.itemTypes === 'tc'}
-                title={sale?.itemTypes === 'tc'
-                  ? 'This sale is TC only — the import makes plants'
-                  : (addSellerId
-                    ? `Import ${sellerById.get(addSellerId)?.name || 'this seller'}'s lineup from a CSV/XLSX (index + name per row) — consignment plants with ${sellerById.get(addSellerId)?.code || 'seller'}-coded SKUs, numbered as the sheet says, staged into this event`
-                    : 'Choose a seller first')}
-                className="flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium rounded-lg border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 active:bg-amber-200 disabled:border-gray-200 disabled:bg-gray-100 disabled:text-gray-400"
-              >
-                <Upload className="w-4 h-4" /> Import CSV
-              </button>
-            </div>
-          )}
-          {stagedSellers.length > 0 && (
-            <div className="flex flex-wrap gap-2 pt-1">
-              {stagedSellers.map(g => (
-                <span key={g.seller?.id || 'x'} className="inline-flex items-center gap-1.5 text-xs bg-amber-50 border border-amber-200 rounded-full px-2.5 py-1">
-                  <span className="font-mono font-bold text-amber-700">{g.seller?.code || '?'}</span>
-                  <span className="text-gray-600">{g.seller?.name || 'unknown'}</span>
-                  <span className="text-amber-400">·</span>
-                  <span className="font-medium text-gray-700">{g.count}</span>
-                  <span className="text-gray-400">· ${g.value.toFixed(0)}</span>
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+        )}
+        {stagedSellers.length > 0 && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {stagedSellers.map(g => (
+              <span key={g.seller?.id || 'x'} className="inline-flex items-center gap-1.5 text-xs bg-amber-50 border border-amber-200 rounded-full px-2.5 py-1">
+                <span className="font-mono font-bold text-amber-700">{g.seller?.code || '?'}</span>
+                <span className="text-gray-600">{g.seller?.name || 'unknown'}</span>
+                <span className="text-amber-400">·</span>
+                <span className="font-medium text-gray-700">{g.count}</span>
+                <span className="text-gray-400">· ${g.value.toFixed(0)}</span>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div className="grid lg:grid-cols-2 gap-3 items-start">
         {/* Available inventory — always visible, click to stage */}
@@ -1148,7 +1147,7 @@ export function PreSaleTab({
           sales={sales}
           varieties={varieties}
           species={species}
-          sellers={isBae ? sellers : []}
+          sellers={sellers}
           initialSellerId={lineupImport.sellerId}
           isBae={isBae}
           onImport={handleLineupImport}

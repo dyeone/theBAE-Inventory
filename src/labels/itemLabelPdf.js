@@ -356,7 +356,8 @@ export function buildItemLabelPdf(items, sellerNameById = new Map(), saleById = 
     // Top line: brand tag (e.g. BAE) plus, for consignment plants, the seller's
     // name — so the bench can tell whose plant it is. BAE and bae-gin share no
     // SKUs/varieties, so non-bae-gin labels are marked to avoid bench mix-ups;
-    // bae-gin (the default, no sellers) prints without a top line.
+    // bae-gin (the default) has no brand tag — its top line is just the seller
+    // for a consignment plant, else empty.
     const sellerName = item.sellerId && sellerNameById ? sellerNameById.get(item.sellerId) : null;
     const topTag = topLine(item, tag, sellerName, prefer).slice(0, 28);
     const title = labelTitle(item);
