@@ -24,7 +24,7 @@ const INK_LUMA = 160;            // darker than this counts as ink
 const INK_MIN_PX = 2;            // a row/column needs this many ink pixels (ignores specks)
 const PAD_PT = 3;                // white kept around the label's outer frame
 const MEASURE_LONG_SIDE_PX = 900;
-const SHRUNK_GAIN = 1.2;         // artwork that could grow ≥20% is "shrunk" inside its page
+export const SHRUNK_GAIN = 1.2;         // artwork that could grow ≥20% is "shrunk" inside its page
 const PAGE_TOLERANCE = 0.03;     // a page up to 3% over 4×6 still counts as sticker-size
 const FILL_TOLERANCE = 0.08;     // within 8% of the 2:3 shape → fill the sticker exactly
 const INK_KEPT_MIN = 0.85;       // a cut must keep 85–118% of its source's ink (self-check)
@@ -86,18 +86,24 @@ export function boxToRegion(viewport, box, view) {
   };
 }
 
-// Where a portrait region lands on the 4×6 page. Close to the label's 2:3
-// shape (a true 4×6 label, or one squeezed by the A4→4×6 mix-up, which is
-// 6% off) it fills the sticker exactly; any other shape keeps its
-// proportions, centered.
-export function placement(region) {
+// The sticker's page size for a region: 4×6, or 6×4 when the caller cuts a
+// label lying on its side (`landscape`) — the printer turns that page itself.
+function labelPage(landscape) {
+  return landscape ? [LABEL_H_PT, LABEL_W_PT] : [LABEL_W_PT, LABEL_H_PT];
+}
+
+// Where a region lands on the 4×6 page. Close to the label's 2:3 shape (a
+// true 4×6 label, or one squeezed by the A4→4×6 mix-up, which is 6% off) it
+// fills the sticker exactly; any other shape keeps its proportions, centered.
+export function placement(region, landscape = false) {
+  const [pageW, pageH] = labelPage(landscape);
   const w = region.right - region.left;
   const h = region.top - region.bottom;
-  const sx = LABEL_W_PT / w;
-  const sy = LABEL_H_PT / h;
+  const sx = pageW / w;
+  const sy = pageH / h;
   if (Math.abs(sx / sy - 1) <= FILL_TOLERANCE) return { x: 0, y: 0, xScale: sx, yScale: sy };
   const s = Math.min(sx, sy);
-  return { x: (LABEL_W_PT - w * s) / 2, y: (LABEL_H_PT - h * s) / 2, xScale: s, yScale: s };
+  return { x: (pageW - w * s) / 2, y: (pageH - h * s) / 2, xScale: s, yScale: s };
 }
 
 // The page's content stream(s) as text, or null when it can't be read.
@@ -170,6 +176,7 @@ function pageDrawsUnseenImage(page, lib, text) {
 export async function pageAlonePdf(srcBytes, pageIndex) {
   const lib = await import('pdf-lib');
   const src = await lib.PDFDocument.load(srcBytes, { ignoreEncryption: true, updateMetadata: false });
+  if (src.isEncrypted) throw new Error('encrypted label PDF'); // the copy would be garbage
   const page = src.getPage(pageIndex);
   try {
     const text = pageContentText(page.node, lib);
@@ -181,8 +188,9 @@ export async function pageAlonePdf(srcBytes, pageIndex) {
   return out.save();
 }
 
-// A one-page 4×6 PDF holding just `region` of a source page — lossless.
-export async function regionToLabelPdf(srcBytes, pageIndex, region) {
+// A one-page 4×6 (6×4 with `landscape`) PDF holding just `region` of a source
+// page — lossless.
+export async function regionToLabelPdf(srcBytes, pageIndex, region, { landscape = false } = {}) {
   const lib = await import('pdf-lib');
   const src = await lib.PDFDocument.load(srcBytes, { ignoreEncryption: true, updateMetadata: false });
   // An encrypted file loads, but its page content can't be read back — the
@@ -197,7 +205,7 @@ export async function regionToLabelPdf(srcBytes, pageIndex, region) {
   if (pageDrawsUnseenImage(page, lib, text)) throw new UnseenImageError('the page draws an image this browser cannot measure');
   const out = await lib.PDFDocument.create();
   const embedded = await out.embedPage(page, region);
-  out.addPage([LABEL_W_PT, LABEL_H_PT]).drawPage(embedded, placement(region));
+  out.addPage(labelPage(landscape)).drawPage(embedded, placement(region, landscape));
   return out.save();
 }
 
@@ -206,7 +214,7 @@ export async function regionToLabelPdf(srcBytes, pageIndex, region) {
 // microtasks instead of requestAnimationFrame, which browsers pause in hidden
 // tabs. Safari opens the print tab BEFORE this runs, hiding the app tab; with
 // 'display' the render (and the print) would wait until the operator came back.
-async function renderForPrint(page, scale) {
+export async function renderForPrint(page, scale) {
   const viewport = page.getViewport({ scale });
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(viewport.width);
@@ -219,14 +227,15 @@ async function renderForPrint(page, scale) {
 // of the source region it was cut from, at the same pixel size. A cut that
 // lost content — an image the copy dropped, a widget or annotation pdf-lib
 // doesn't carry, a bad clip — has visibly less ink and is refused.
-// `source` is { canvas, viewport, region } from the measuring render.
-export async function cutKeepsInk(cutBytes, { canvas, viewport, region }) {
+// `source` is { canvas, viewport, region } from the measuring render, plus
+// `landscape` when the cut was made that way.
+export async function cutKeepsInk(cutBytes, { canvas, viewport, region, landscape = false }) {
   const [ax, ay] = viewport.convertToViewportPoint(region.left, region.top);
   const [bx, by] = viewport.convertToViewportPoint(region.right, region.bottom);
   const before = inkCount(canvas, Math.floor(Math.min(ax, bx)), Math.floor(Math.min(ay, by)),
     Math.ceil(Math.max(ax, bx)) - 1, Math.ceil(Math.max(ay, by)) - 1);
   if (!before) return false;
-  const p = placement(region);
+  const p = placement(region, landscape);
   let task = null;
   let check = null;
   try {

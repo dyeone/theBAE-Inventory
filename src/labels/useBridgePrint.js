@@ -36,7 +36,7 @@ export function bytesToBase64(input) {
 
 // Label PDFs are a few KB; this only guards against an accidental giant (the
 // base64 rides through the Vercel enqueue request and lands in bridge_jobs).
-const MAX_PDF_BASE64 = 3_000_000; // ~2.2 MB of binary
+export const MAX_PDF_BASE64 = 3_000_000; // ~2.2 MB of binary
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -63,7 +63,9 @@ async function pollPrintJob(jobId, isCancelled = () => false, { timeoutMs = 35_0
     if (job.status === 'done') return job.result || {};
     if (job.status === 'failed') throw new Error(job.error || 'Print failed at the bridge');
   }
-  throw new Error('Print timed out — is the printer station (theBAE Bridge) on?');
+  // The job is still queued (or claimed) — it can print later, when the station
+  // answers. The code lets a caller say so instead of inviting a second copy.
+  throw Object.assign(new Error('Print timed out — is the printer station (theBAE Bridge) on?'), { code: 'PRINT_TIMEOUT' });
 }
 
 // ── Plain-async bridge print (for code outside React, e.g. labelPdf.js) ──
