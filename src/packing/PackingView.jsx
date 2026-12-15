@@ -28,6 +28,7 @@ import { EditBoxItemsModal } from './EditBoxItemsModal.jsx';
 import { EditBoxAddressModal } from './EditBoxAddressModal.jsx';
 import { ImportLabelsModal } from './ImportLabelsModal.jsx';
 import { ImportNigelSlipsModal } from './ImportNigelSlipsModal.jsx';
+import { PrintLabelFileModal } from './PrintLabelFileModal.jsx';
 import { isNigelBoxId } from './platform.js';
 import { buildNigelShippingRows, downloadNigelShippingCsv } from './nigelExport.js';
 import { buildTagRows, downloadTagsXlsx, needsTag, TAG_PRICE_MIN } from './tagList.js';
@@ -97,6 +98,10 @@ export function PackingView({
   // the recipient, auto-match it to an open box, and (on confirm) store the
   // tracking number + label PDF on each box.
   const [importOpen, setImportOpen] = useState(false);
+
+  // Print a label file: a label bought on another website, straight to the
+  // station's 4×6 printer. No box, no tracking number.
+  const [printFileOpen, setPrintFileOpen] = useState(false);
 
   // Import Nigel's order slips modal. The desk uploads the PDF of order
   // slips from Nigel's BoyGardening shop; each order is OCR'd, reviewed,
@@ -997,6 +1002,16 @@ export function PackingView({
           >
             <Upload className="w-4 h-4" /> Import labels
           </button>
+          {/* Any label PDF or picture → the 4×6 label printer, from any
+              computer. Doesn't touch boxes. */}
+          <button
+            type="button"
+            onClick={() => setPrintFileOpen(true)}
+            title="Print a label you bought on another website (PDF or picture) on the 4×6 label printer. It isn't saved to a box."
+            className="inline-flex items-center gap-1.5 text-sm font-medium px-3 py-2 rounded-lg border border-emerald-600 text-emerald-700 bg-white hover:bg-emerald-50 active:bg-emerald-100"
+          >
+            <Printer className="w-4 h-4" /> Print a label file
+          </button>
           {/* Upload Nigel's (BoyGardening) order-slip PDF → one open box per
               order, slip saved on the box, hot pink everywhere. */}
           <button
@@ -1789,6 +1804,10 @@ export function PackingView({
           }}
           showToast={showToast}
         />
+      )}
+
+      {printFileOpen && (
+        <PrintLabelFileModal onClose={() => setPrintFileOpen(false)} showToast={showToast} />
       )}
 
       {nigelImportOpen && (
