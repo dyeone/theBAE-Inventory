@@ -62,7 +62,7 @@ const FILTERS = {
 // into. Phone first. Adding plants goes straight on to their photos
 // (MediaWalkthrough); every upload runs in the tab's background uploader
 // (useMediaUploads).
-export function ForSaleView({ items, sales, isBae, isAdmin, varieties, sellers, showToast, onItemsMerged, onPrintLabels, onSaveSale }) {
+export function ForSaleView({ items, sales, isBae, isAdmin, varieties, sellers, onSellerAdded, onReloadSellers, showToast, onItemsMerged, onPrintLabels, onSaveSale }) {
   // 'pools' (before the two lists) opens on Palmstreet.
   const [view, setViewRaw] = useStored('forsale.view', 'palmstreet', TABS);
   const [selecting, setSelecting] = useState(false);
@@ -765,6 +765,8 @@ export function ForSaleView({ items, sales, isBae, isAdmin, varieties, sellers, 
           seller={newSeller}
           sellers={sellers}
           onSellerChange={setNewSeller}
+          onSellerAdded={onSellerAdded}
+          onReloadSellers={onReloadSellers}
           varieties={varieties}
           existingItems={items}
           isBae={isBae}

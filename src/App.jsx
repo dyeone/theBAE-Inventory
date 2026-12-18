@@ -1464,6 +1464,8 @@ function StaffOrAdminInventory() {
             isAdmin={isAdmin}
             varieties={varieties}
             sellers={sellers}
+            onSellerAdded={(s) => setSellers((prev) => [...prev.filter((x) => x.id !== s.id), s].sort((a, b) => String(a.name).localeCompare(String(b.name))))}
+            onReloadSellers={reloadSellers}
             showToast={showToast}
             onItemsMerged={mergeItems}
             onPrintLabels={(its) => { if (its.length) { setLabelPrefer('code'); setLabelItems(its); } }}
