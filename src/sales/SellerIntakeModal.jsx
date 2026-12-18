@@ -14,6 +14,13 @@ import { nextSkuForCode, nextSkuForSeller } from '../constants.js';
 // The server assigns the authoritative SKU on save — the preview here is
 // approximate.
 //
+// destination ('Palmstreet' / 'the website') instead of a sale: the For Sale
+// tab's New plants (2026-12-18, operator: "here i need a place to add new
+// plants"). The plants go in no event; the tab puts them in its list and
+// codes them, so labels print from there (with the code), and whose plants
+// they are is picked here (onSellerChange). onIntake gets { media } — go on
+// to their photos or not.
+//
 // We deliberately reuse the normal item shape (type:'plant', status:'available')
 // rather than the 0032 'consigned' status: that status means WE handed a plant
 // out; here plants are handed to US (or are ours to begin with).
@@ -36,7 +43,10 @@ const newRow = (commissionPct, varietyId = '') => ({
   commissionPct: commissionPct ?? '',
 });
 
-export function SellerIntakeModal({ seller = null, sale, varieties = [], existingItems = [], isBae = false, onIntake, onClose, showToast }) {
+// One add at a time into For Sale: each plant's code is its own write.
+const MAX_FOR_SALE = 100;
+
+export function SellerIntakeModal({ seller = null, sale, destination = '', sellers = [], onSellerChange, varieties = [], existingItems = [], isBae = false, onIntake, onClose, showToast }) {
   const isOwn = !seller;
   const defPct = seller?.defaultCommissionPct ?? '';
   // BAE sells anthuriums — every row starts on the Anthurium variety (the
@@ -95,9 +105,21 @@ export function SellerIntakeModal({ seller = null, sale, varieties = [], existin
     }));
   };
 
+  // Another owner: their commission, and no price or cost carried over from
+  // the previous owner's plants.
+  const pickSeller = (id) => {
+    const s = sellers.find(x => x.id === id) || null;
+    setRows(rs => rs.map(r => ({
+      ...r,
+      commissionPct: s?.defaultCommissionPct ?? '',
+      ...(r.keptFrom ? { listingPrice: '', grossCost: '', keptFrom: null } : {}),
+    })));
+    onSellerChange(s);
+  };
+
   const totalUnits = rows.reduce((n, r) => n + Math.max(1, parseInt(r.quantity, 10) || 1), 0);
 
-  const submit = async () => {
+  const submit = async ({ media = false } = {}) => {
     setErr('');
     const prepared = [];
     for (const r of rows) {
@@ -112,8 +134,7 @@ export function SellerIntakeModal({ seller = null, sale, varieties = [], existin
         variety: v.name,
         name,
         listingPrice: numOrNull(r.listingPrice),
-        saleId: sale.id,
-        lotKind: 'sale',
+        ...(destination ? {} : { saleId: sale.id, lotKind: 'sale' }),
         status: 'available',
         quantity: 1,
         // Consignment plants carry no cost of ours (the seller owns it —
@@ -126,10 +147,12 @@ export function SellerIntakeModal({ seller = null, sale, varieties = [], existin
       for (let i = 0; i < qty; i++) prepared.push({ ...base });
     }
     if (prepared.length === 0) return setErr('Nothing to intake');
-    setBusy(true);
+    if (destination && prepared.length > MAX_FOR_SALE) return setErr(`Add up to ${MAX_FOR_SALE} plants at a time`);
+    setBusy(media ? 'media' : 'plain');
     try {
-      await onIntake(prepared, { print: printAfter });
-      showToast?.(`Added ${prepared.length} plant${prepared.length === 1 ? '' : 's'}${seller ? ` for ${seller.name}` : ''}`);
+      await onIntake(prepared, destination ? { media } : { print: printAfter });
+      // The For Sale tab says it itself, with the codes.
+      if (!destination) showToast?.(`Added ${prepared.length} plant${prepared.length === 1 ? '' : 's'}${seller ? ` for ${seller.name}` : ''}`);
       onClose();
     } catch (e) {
       setErr(e.message || 'Intake failed');
@@ -139,11 +162,13 @@ export function SellerIntakeModal({ seller = null, sale, varieties = [], existin
   };
 
   return (
-    <Modal title={isOwn ? `Add our plants → ${sale?.name || 'sale'}` : `Add ${seller?.name || 'seller'}'s plants → ${sale?.name || 'sale'}`} onClose={onClose} size="xl">
+    <Modal title={destination ? `New plants → ${destination}` : isOwn ? `Add our plants → ${sale?.name || 'sale'}` : `Add ${seller?.name || 'seller'}'s plants → ${sale?.name || 'sale'}`} onClose={onClose} size="xl">
       <div className="space-y-4">
         <div className="flex items-center gap-2 text-xs text-gray-500 bg-emerald-50/60 rounded-lg px-3 py-2">
           <Sprout className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-          {isOwn ? (
+          {destination ? (
+            <>New plants are created in the inventory with auto-assigned SKUs, go straight to {destination} and each get a code for their tag. For plants already in the inventory, use &ldquo;From inventory&rdquo;.</>
+          ) : isOwn ? (
             <>New plants are created in our inventory with auto-assigned SKUs and staged straight into this event.</>
           ) : (
             <>Plants are added to our inventory tagged to <span className="font-medium text-gray-700">{seller?.name}</span>
@@ -155,6 +180,16 @@ export function SellerIntakeModal({ seller = null, sale, varieties = [], existin
           <div className="flex items-center gap-2 bg-red-50 text-red-700 text-xs px-3 py-2 rounded-lg">
             <AlertCircle className="w-4 h-4 flex-shrink-0" /> {err}
           </div>
+        )}
+
+        {destination && sellers.length > 0 && (
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <span className="shrink-0">Whose plants</span>
+            <select value={seller?.id || ''} onChange={(e) => pickSeller(e.target.value)} className="input w-auto flex-1 sm:flex-none">
+              <option value="">Ours</option>
+              {sellers.map(s => <option key={s.id} value={s.id}>{s.name}{s.code ? ` (${s.code})` : ''} — consignment</option>)}
+            </select>
+          </label>
         )}
 
         <div className="space-y-2">
@@ -240,6 +275,24 @@ export function SellerIntakeModal({ seller = null, sale, varieties = [], existin
           </button>
         </div>
 
+        {destination ? (
+          <div className="pt-3 border-t border-gray-100 space-y-2">
+            <button
+              type="button" onClick={() => submit({ media: true })} disabled={!!busy}
+              className="w-full py-3 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white font-semibold disabled:opacity-40 flex items-center justify-center gap-2"
+            >
+              {busy === 'media' && <Loader2 className="w-4 h-4 animate-spin" />}
+              Add {totalUnits} to {destination} · next: photos &amp; video
+            </button>
+            <button
+              type="button" onClick={() => submit()} disabled={!!busy}
+              className="w-full text-xs text-gray-500 underline disabled:opacity-40 disabled:no-underline flex items-center justify-center gap-1.5"
+            >
+              {busy === 'plain' && <Loader2 className="w-3 h-3 animate-spin" />}
+              Just add {totalUnits === 1 ? 'it' : 'them'} — photos later
+            </button>
+          </div>
+        ) : (
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-100">
           <div className="flex items-center gap-4 min-w-0">
             <span className="text-sm text-gray-500 flex-shrink-0">{totalUnits} plant{totalUnits === 1 ? '' : 's'} to add</span>
@@ -254,17 +307,18 @@ export function SellerIntakeModal({ seller = null, sale, varieties = [], existin
             </label>
           </div>
           <div className="flex gap-2">
-            <button onClick={onClose} disabled={busy} className="px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 rounded-lg">
+            <button onClick={onClose} disabled={!!busy} className="px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 rounded-lg">
               Cancel
             </button>
             <button
-              onClick={submit} disabled={busy}
+              onClick={() => submit()} disabled={!!busy}
               className="flex items-center gap-1.5 px-5 py-2 text-sm font-medium bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white rounded-lg disabled:bg-gray-300"
             >
               {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sprout className="w-4 h-4" />} Add to event
             </button>
           </div>
         </div>
+        )}
       </div>
     </Modal>
   );

@@ -1462,6 +1462,8 @@ function StaffOrAdminInventory() {
             sales={sales}
             isBae={activeBrand === 'bae'}
             isAdmin={isAdmin}
+            varieties={varieties}
+            sellers={sellers}
             showToast={showToast}
             onItemsMerged={mergeItems}
             onPrintLabels={(its) => { if (its.length) { setLabelPrefer('code'); setLabelItems(its); } }}
