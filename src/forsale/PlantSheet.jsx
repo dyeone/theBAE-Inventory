@@ -173,14 +173,14 @@ export function PlantSheet({
               type="button" disabled={poolBusy} onClick={() => setPool(IN_POOL)}
               className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg border-2 border-gray-200 text-sm font-semibold text-gray-700 active:bg-gray-50 disabled:opacity-50"
             >
-              {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />} Take off website — keep in the pool
+              {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />} Take off website — move to Palmstreet
             </button>
           ) : (
             <button
               type="button" disabled={poolBusy} onClick={() => setPool(ON_WEBSITE)}
               className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-emerald-600 active:bg-emerald-700 text-sm font-semibold text-white disabled:opacity-50"
             >
-              {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />} Push to website
+              {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />} Move to website
             </button>
           )}
           {badge && (
@@ -205,7 +205,7 @@ export function PlantSheet({
             <p className="text-xs text-gray-500">A plant that's {item.status} can't go in a sale event — make it available first.</p>
           )}
           {openEvent && isWebsiteSale(openEvent) && !web && (
-            <p className="mt-1.5 text-xs text-indigo-700">In a website sale — {canWebsite ? 'push it to the website above' : 'an admin needs to push it to the website'} so it's listed there.</p>
+            <p className="mt-1.5 text-xs text-indigo-700">In a website sale — {canWebsite ? 'move it to the website above' : 'an admin needs to move it to the website'} so it's listed there.</p>
           )}
           {openEvent && !isWebsiteSale(openEvent) && web && (
             <p className="mt-1.5 text-xs text-amber-700">Hidden on the website while it's in {openEvent.name}.</p>
