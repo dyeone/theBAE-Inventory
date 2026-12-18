@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { AlertCircle, Plus, Trash2, Loader2, Sprout } from 'lucide-react';
+import { AlertCircle, Plus, Trash2, Loader2, Sprout, UserPlus } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
+import { NewSellerForm } from './NewSellerForm.jsx';
 import { nextSkuForCode, nextSkuForSeller } from '../constants.js';
 
 // Intake a batch of plants INTO our inventory for one sale event. Each row
@@ -18,7 +19,8 @@ import { nextSkuForCode, nextSkuForSeller } from '../constants.js';
 // tab's New plants (2026-12-18, operator: "here i need a place to add new
 // plants"). The plants go in no event; the tab puts them in its list and
 // codes them, so labels print from there (with the code), and whose plants
-// they are is picked here (onSellerChange). onIntake gets { media } — go on
+// they are is picked here (onSellerChange) — a seller who isn't on the list
+// yet can be added right there (onSellerAdded). onIntake gets { media } — go on
 // to their photos or not.
 //
 // We deliberately reuse the normal item shape (type:'plant', status:'available')
@@ -43,10 +45,11 @@ const newRow = (commissionPct, varietyId = '') => ({
   commissionPct: commissionPct ?? '',
 });
 
+const NEW_SELLER = '__new';
 // One add at a time into For Sale: each plant's code is its own write.
 const MAX_FOR_SALE = 100;
 
-export function SellerIntakeModal({ seller = null, sale, destination = '', sellers = [], onSellerChange, varieties = [], existingItems = [], isBae = false, onIntake, onClose, showToast }) {
+export function SellerIntakeModal({ seller = null, sale, destination = '', sellers = [], onSellerChange, onSellerAdded, onReloadSellers, varieties = [], existingItems = [], isBae = false, onIntake, onClose, showToast }) {
   const isOwn = !seller;
   const defPct = seller?.defaultCommissionPct ?? '';
   // BAE sells anthuriums — every row starts on the Anthurium variety (the
@@ -107,8 +110,8 @@ export function SellerIntakeModal({ seller = null, sale, destination = '', selle
 
   // Another owner: their commission, and no price or cost carried over from
   // the previous owner's plants.
-  const pickSeller = (id) => {
-    const s = sellers.find(x => x.id === id) || null;
+  const [addingSeller, setAddingSeller] = useState(false);
+  const pickSeller = (s) => {
     setRows(rs => rs.map(r => ({
       ...r,
       commissionPct: s?.defaultCommissionPct ?? '',
@@ -121,6 +124,8 @@ export function SellerIntakeModal({ seller = null, sale, destination = '', selle
 
   const submit = async ({ media = false } = {}) => {
     setErr('');
+    // Half-typed seller: these plants would go in under the previous owner.
+    if (addingSeller) return setErr('Save or cancel the new seller first');
     const prepared = [];
     for (const r of rows) {
       const v = varietyById.get(r.varietyId);
@@ -182,14 +187,43 @@ export function SellerIntakeModal({ seller = null, sale, destination = '', selle
           </div>
         )}
 
-        {destination && sellers.length > 0 && (
-          <label className="flex items-center gap-2 text-sm text-gray-700">
-            <span className="shrink-0">Whose plants</span>
-            <select value={seller?.id || ''} onChange={(e) => pickSeller(e.target.value)} className="input w-auto flex-1 sm:flex-none">
-              <option value="">Ours</option>
-              {sellers.map(s => <option key={s.id} value={s.id}>{s.name}{s.code ? ` (${s.code})` : ''} — consignment</option>)}
-            </select>
-          </label>
+        {destination && (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700">
+            <label className="flex items-center gap-2 flex-1 sm:flex-none min-w-0">
+              <span className="shrink-0">Whose plants</span>
+              <select
+                value={seller?.id || ''} disabled={addingSeller || !!busy}
+                onChange={(e) => (e.target.value === NEW_SELLER ? setAddingSeller(true) : pickSeller(sellers.find(x => x.id === e.target.value) || null))}
+                className="input w-auto flex-1 sm:flex-none min-w-0"
+              >
+                <option value="">Ours</option>
+                {sellers.map(s => <option key={s.id} value={s.id}>{s.name}{s.code ? ` (${s.code})` : ''} — consignment</option>)}
+                <option value={NEW_SELLER}>+ New seller…</option>
+              </select>
+            </label>
+            {!addingSeller && (
+              <button
+                type="button" onClick={() => setAddingSeller(true)} disabled={!!busy}
+                className="inline-flex items-center gap-1.5 px-3 py-2 font-medium text-amber-700 hover:bg-amber-50 rounded-lg disabled:opacity-40"
+              >
+                <UserPlus className="w-4 h-4" /> New seller
+              </button>
+            )}
+          </div>
+        )}
+        {destination && addingSeller && (
+          <NewSellerForm
+            sellers={sellers}
+            onAdded={(s) => {
+              onSellerAdded(s);
+              pickSeller(s);
+              setAddingSeller(false);
+              setErr('');
+              showToast?.(`Seller ${s.name} (${s.code}) added`);
+            }}
+            onReload={onReloadSellers}
+            onCancel={() => { setAddingSeller(false); setErr(''); }}
+          />
         )}
 
         <div className="space-y-2">
