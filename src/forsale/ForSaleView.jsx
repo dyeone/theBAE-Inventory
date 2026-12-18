@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, Search, Download, RefreshCw, Printer, Store, CalendarDays, LayoutGrid, AlertTriangle, Loader2, X, HardDrive, Camera,
-  CheckSquare, Globe, Undo2, Pencil, Trash2,
+  CheckSquare, Globe, Undo2, Pencil, Trash2, ScanLine,
 } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
+import { SellerIntakeModal } from '../sales/SellerIntakeModal.jsx';
 import { EventChoices } from './EventChoices.jsx';
 import { api } from '../api.js';
 import { PlantCard } from './PlantCard.jsx';
@@ -61,7 +62,7 @@ const FILTERS = {
 // into. Phone first. Adding plants goes straight on to their photos
 // (MediaWalkthrough); every upload runs in the tab's background uploader
 // (useMediaUploads).
-export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMerged, onPrintLabels, onSaveSale }) {
+export function ForSaleView({ items, sales, isBae, isAdmin, varieties, sellers, showToast, onItemsMerged, onPrintLabels, onSaveSale }) {
   // 'pools' (before the two lists) opens on Palmstreet.
   const [view, setViewRaw] = useStored('forsale.view', 'palmstreet', TABS);
   const [selecting, setSelecting] = useState(false);
@@ -76,6 +77,9 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('all');
   const [adding, setAdding] = useState(false);
+  const [creating, setCreating] = useState(false);       // New plants open
+  const [newSeller, setNewSeller] = useState(null);       // whose: a consignment seller, or null = ours
+  const [stranded, setStranded] = useState(null);         // { ids, to } new plants that didn't get into For Sale
   const [openId, setOpenId] = useState(null);
   const [syncing, setSyncing] = useState(false);
   const [justAdded, setJustAdded] = useState([]);
@@ -215,17 +219,43 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
   // so the codes count up the way the plants were scanned. On the Website
   // list (admins) they go straight onto the website.
   const addTo = view === 'website' && canWebsite ? 'website' : 'palmstreet';
-  const addToPool = async (ids, { media = false } = {}) => {
-    const r = await setPoolFor([...ids].reverse(), addTo === 'website' ? ON_WEBSITE : IN_POOL);
+  const addToPool = (ids, opts) => joinPool([...ids].reverse(), addTo, opts);
+  // ids in the order their codes should count up.
+  const joinPool = async (ids, to, { media = false } = {}) => {
+    const r = await setPoolFor(ids, to === 'website' ? ON_WEBSITE : IN_POOL);
     if (!r) return false;
-    setView(addTo);
-    const added = (r.items || []).map((i) => i.id);
+    setView(to);
+    const got = new Set((r.items || []).map((i) => i.id));
+    const added = ids.filter((id) => got.has(id));
     setJustAdded(added);
     setJustVerb('Added');
     loadStatus();
-    // In the order they were scanned (the picker lists newest first).
-    if (media && added.length) setWalk([...ids].reverse().filter((id) => added.includes(id)));
+    if (media && added.length) setWalk(added);
     return true;
+  };
+
+  // New plants: create them in the inventory (the server gives each its
+  // SKU), then put them on this list in the order typed. Throws only when
+  // nothing was created, so the window's "try again" can't make them twice;
+  // created but not on the list → the banner's Try again only joins them.
+  const createPlants = async (payloads, opts) => {
+    let ids;
+    try {
+      ids = (await api.upsertItems(payloads))?.insertedIds || [];
+    } catch (e) {
+      if (!e.status || e.status === 504) throw new Error('No answer from the server — the plants may have been added anyway. Look for them on the Inventory tab before trying again.', { cause: e });
+      throw e;
+    }
+    if (!(await joinPool(ids, addTo, opts))) setStranded({ ids, to: addTo });
+  };
+  const retryStranded = async () => {
+    if (moving) return;
+    setMoving('stranded');
+    try {
+      if (await joinPool(stranded.ids, stranded.to)) setStranded(null);
+    } finally {
+      setMoving(null);
+    }
   };
 
   // move: the person picked this event for these plants, so ones in another
@@ -504,12 +534,22 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
 
           <div className="flex flex-wrap items-center gap-2">
             {(tab === 'palmstreet' || canWebsite) && (
-              <button
-                type="button" onClick={() => setAdding(true)} disabled={unmigrated}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 active:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-40"
-              >
-                <Plus className="w-4 h-4" /> Add plants
-              </button>
+              <>
+                <button
+                  type="button" onClick={() => { setNewSeller(null); setCreating(true); }} disabled={unmigrated}
+                  title="Plants that aren't in the inventory yet"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 active:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-40"
+                >
+                  <Plus className="w-4 h-4" /> New plants
+                </button>
+                <button
+                  type="button" onClick={() => setAdding(true)} disabled={unmigrated}
+                  title="Scan or search plants already in the inventory"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-600 text-emerald-700 active:bg-emerald-50 text-sm font-semibold disabled:opacity-40"
+                >
+                  <ScanLine className="w-4 h-4" /> From inventory
+                </button>
+              </>
             )}
             {tabItems.length > 0 && (
               <button
@@ -556,6 +596,17 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
               <button type="button" onClick={renumber} disabled={renumbering} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 text-white text-xs font-semibold disabled:opacity-50">
                 {renumbering && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Switch to {renumberTo}
               </button>
+            </div>
+          )}
+
+          {stranded && (
+            <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-sm text-amber-900">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span className="flex-1">{stranded.ids.length} new plant{stranded.ids.length === 1 ? ' is' : 's are'} in the inventory but didn't get into For Sale.</span>
+              <button type="button" onClick={retryStranded} disabled={!!moving} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-600 text-white text-xs font-semibold disabled:opacity-50">
+                {moving === 'stranded' && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Try again
+              </button>
+              <button type="button" aria-label="Dismiss" onClick={() => setStranded(null)} className="p-1 text-amber-700"><X className="w-4 h-4" /></button>
             </div>
           )}
 
@@ -672,10 +723,10 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
             <div className="text-center text-sm text-gray-400 bg-white border border-dashed border-gray-200 rounded-2xl py-10 px-4">
               {tabItems.length ? 'Nothing matches.'
                 : tab === 'website'
-                  ? (canWebsite ? 'Nothing on the website yet — tap Add plants, or select plants on the Palmstreet tab and tap Move to website.'
+                  ? (canWebsite ? 'Nothing on the website yet — tap New plants or From inventory, or select plants on the Palmstreet tab and tap Move to website.'
                     : 'Nothing on the website yet. An admin puts plants there.')
-                  : inPool.length ? 'Every plant is on the website — tap Add plants to bring more in.'
-                    : `For Sale is empty — tap Add plants and scan their tags. New plants start at ${nextLetter}1.`}
+                  : inPool.length ? 'Every plant is on the website — tap New plants or From inventory to bring more in.'
+                    : `For Sale is empty — tap New plants to create some, or From inventory to scan ones you already have. Codes start at ${nextLetter}1.`}
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
@@ -707,6 +758,20 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
 
       {adding && (
         <AddPlantsSheet items={items} target={addTo} onAdd={addToPool} onClose={() => setAdding(false)} showToast={showToast} />
+      )}
+      {creating && (
+        <SellerIntakeModal
+          destination={addTo === 'website' ? 'the website' : 'Palmstreet'}
+          seller={newSeller}
+          sellers={sellers}
+          onSellerChange={setNewSeller}
+          varieties={varieties}
+          existingItems={items}
+          isBae={isBae}
+          onIntake={createPlants}
+          showToast={showToast}
+          onClose={() => setCreating(false)}
+        />
       )}
       {editing && picked.length > 0 && (
         <BulkEditSheet
