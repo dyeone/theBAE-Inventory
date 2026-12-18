@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, Search, Download, RefreshCw, Printer, Store, CalendarDays, LayoutGrid, AlertTriangle, Loader2, X, HardDrive, Camera,
-  CheckSquare, Globe, Undo2,
+  CheckSquare, Globe, Undo2, Pencil, Trash2,
 } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
 import { EventChoices } from './EventChoices.jsx';
@@ -9,10 +9,11 @@ import { api } from '../api.js';
 import { PlantCard } from './PlantCard.jsx';
 import { PlantSheet } from './PlantSheet.jsx';
 import { AddPlantsSheet } from './AddPlantsSheet.jsx';
+import { BulkEditSheet } from './BulkEditSheet.jsx';
 import { SaleCalendar } from './SaleCalendar.jsx';
 import { MediaWalkthrough } from './MediaWalkthrough.jsx';
 import { useMediaUploads } from './useMediaUploads.js';
-import { IN_POOL, ON_WEBSITE, poolItems, onWebsite, openSaleIdSet, pauseSaleIdSet, openEvents, readiness, photosOf, videosOf } from './pools.js';
+import { IN_POOL, ON_WEBSITE, poolItems, onWebsite, openSaleIdSet, pauseSaleIdSet, openEvents, readiness, photosOf, videosOf, shopifyBadge } from './pools.js';
 import { exportPoolToPalmstreet, exportPalmstreetCsv, MEDIA_SEPARATORS } from '../sales/palmstreetExport.js';
 import { parseSeriesCode, nextSeries, seriesMax, seriesCode, codeRange, sortByCode, compareByCode } from './saleCode.js';
 
@@ -26,31 +27,48 @@ function useStored(key, fallback, allowed) {
   return [v, set];
 }
 
-const FILTERS = [
-  { id: 'all', label: 'All' },
-  { id: 'web', label: 'On website' },
-  { id: 'notweb', label: 'Not on website' },
-  { id: 'photo', label: 'Needs photo' },
-  { id: 'video', label: 'Needs video' },
-  { id: 'price', label: 'Needs price' },
-];
+// The tab's lists (2026-12-18, operator: "add another tab within the for
+// sale tab, so one tab for palmstreet one tab for the website only, and
+// both should have the function to bulk edit, remove etc"). A plant in the
+// pool is on exactly one: Website once it's pushed to the website, else
+// Palmstreet (the CSV, sale events). Calendar is the third.
+const TABS = ['palmstreet', 'website', 'calendar'];
+const inTab = (tab) => (tab === 'website' ? onWebsite : (i) => !onWebsite(i));
 
-// The For Sale tab: plants ready to sell, in ONE pool (2026-11-19, operator:
-// "only have one pool… select some and click push to website, then sync the
-// selected ones to Shopify, others keep in the pool"), each with its short
-// code, several photos and videos, and a note for the team. Select plants →
-// Push to website lists them on the Shopify store (admins only — the CEO
-// runs the rest of the tab but not the website, 2026-11-20); the rest stay
-// in the pool (the Palmstreet CSV, sale events). Plus a calendar of sale
-// events to put plants into. Phone first. Adding plants goes straight on to
-// their photos (MediaWalkthrough); every upload runs in the tab's
-// background uploader (useMediaUploads).
+const FILTERS = {
+  palmstreet: [
+    { id: 'all', label: 'All' },
+    { id: 'photo', label: 'Needs photo' },
+    { id: 'video', label: 'Needs video' },
+    { id: 'price', label: 'Needs price' },
+  ],
+  website: [
+    { id: 'all', label: 'All' },
+    { id: 'notlive', label: 'Not live yet' },
+    { id: 'photo', label: 'Needs photo' },
+    { id: 'video', label: 'Needs video' },
+    { id: 'price', label: 'Needs price' },
+  ],
+};
+
+// The For Sale tab: plants ready to sell, in ONE pool (2026-11-19), each
+// with its short code, several photos and videos, and a note for the team.
+// Two lists of it (2026-12-18): Palmstreet (the CSV, sale events) and
+// Website (listed on the Shopify store). Select plants on either → Edit
+// (price, listing name, note), Sale event, Tags, Remove, or move them to the
+// other list. What's on the website is an admin's call (the CEO runs the
+// rest of the tab, 2026-11-20). Plus a calendar of sale events to put plants
+// into. Phone first. Adding plants goes straight on to their photos
+// (MediaWalkthrough); every upload runs in the tab's background uploader
+// (useMediaUploads).
 export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMerged, onPrintLabels, onSaveSale }) {
-  const [view, setView] = useStored('forsale.view', 'pools', ['pools', 'calendar']);
+  // 'pools' (before the two lists) opens on Palmstreet.
+  const [view, setViewRaw] = useStored('forsale.view', 'palmstreet', TABS);
   const [selecting, setSelecting] = useState(false);
   const [sel, setSel] = useState(() => new Set());
-  const [moving, setMoving] = useState(null);   // 'push' | 'pull' | 'event' while a bulk change runs
+  const [moving, setMoving] = useState(null);   // 'push' | 'pull' | 'event' | 'remove' while a bulk change runs
   const [eventFor, setEventFor] = useState(false);   // bulk "Sale event" picker open
+  const [editing, setEditing] = useState(false);     // bulk Edit open
   const [bulkKey, setBulkKey] = useState(null);       // the event being saved there ('none' = No event)
   const [eventFilter, setEventFilter] = useState('');  // '' any · 'none' · a sale id
   const [separator, setSeparator] = useStored('forsale.mediaSep', 'comma', Object.keys(MEDIA_SEPARATORS));
@@ -164,22 +182,26 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
   // pool: IN_POOL (join the pool, or come off the website), ON_WEBSITE
   // (push to the website) or null (out of For Sale).
   const setPoolFor = useCallback(async (ids, toPool) => {
+    // Read before the change lands: plants joining For Sale now (they get
+    // codes), and whether any were on the website.
+    const joined = ids.filter((id) => !byIdRef.current.get(id)?.salePool);
+    const wereOnWeb = ids.some((id) => onWebsite(byIdRef.current.get(id)));
     try {
       const r = await api.poolSet({ itemIds: ids, pool: toPool });
       if (r.items?.length) onItemsMerged(r.items);
       const n = r.items?.length || 0;
+      const range = joined.length ? codeRange((r.items || []).filter((i) => joined.includes(i.id)).map((i) => i.saleCode)) : '';
       if (r.skipped?.length) {
         const first = r.skipped[0];
         showToast(`${n ? `${n} done · ` : ''}${r.skipped.length} skipped — ${first.sku || 'a plant'} ${first.reason}`, 'error');
       } else if (toPool === ON_WEBSITE) {
         const notReady = (r.items || []).filter((i) => readiness(i).some((m) => m === 'photo' || m === 'price')).length;
-        showToast(`Pushed ${n} to the website${!shopifyOn ? ' — it goes up once Shopify is connected for this brand'
+        showToast(`${n} on the website${range ? ` — ${range}` : ''}${!shopifyOn ? ' — it goes up once Shopify is connected for this brand'
           : notReady ? ` · ${notReady} need${notReady === 1 ? 's' : ''} a price or photo before showing` : ''}`);
       } else if (toPool) {
-        const range = codeRange((r.items || []).map((i) => i.saleCode));
-        showToast(ids.some((id) => onWebsite(byIdRef.current.get(id))) ? `Took ${n} off the website — still in the pool` : `${n} added to For Sale${range ? ` — ${range}` : ''}`);
+        showToast(wereOnWeb ? `Took ${n} off the website — moved to Palmstreet` : `${n} added to For Sale${range ? ` — ${range}` : ''}`);
       } else {
-        showToast('Taken out of For Sale');
+        showToast(`Took ${n} out of For Sale`);
       }
       if (r.shopify?.error) showToast(`Shopify: ${r.shopify.error}`, 'error');
       return r;
@@ -190,11 +212,13 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
   }, [onItemsMerged, showToast, shopifyOn]);
 
   // ids come newest first (the picker's order); they're sent in scan order
-  // so the codes count up the way the plants were scanned.
+  // so the codes count up the way the plants were scanned. On the Website
+  // list (admins) they go straight onto the website.
+  const addTo = view === 'website' && canWebsite ? 'website' : 'palmstreet';
   const addToPool = async (ids, { media = false } = {}) => {
-    const r = await setPoolFor([...ids].reverse(), IN_POOL);
+    const r = await setPoolFor([...ids].reverse(), addTo === 'website' ? ON_WEBSITE : IN_POOL);
     if (!r) return false;
-    setView('pools');
+    setView(addTo);
     const added = (r.items || []).map((i) => i.id);
     setJustAdded(added);
     setJustVerb('Added');
@@ -241,29 +265,37 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
   // 从小到大") — the same order the tags print in. (Newest-first left plants
   // added in one batch in random order: they share one poolAddedAt.)
   const inPool = useMemo(() => poolItems(items).sort(compareByCode), [items]);
+  const tab = view === 'website' ? 'website' : 'palmstreet';
+  const counts = useMemo(() => ({ palmstreet: inPool.filter(inTab('palmstreet')).length, website: inPool.filter(onWebsite).length }), [inPool]);
+  const tabItems = useMemo(() => inPool.filter(inTab(tab)), [inPool, tab]);
+  const notLive = useCallback((i) => shopifyBadge(i, pausedSaleIds, shopifyOn).tone !== 'ok', [pausedSaleIds, shopifyOn]);
+  const filters = FILTERS[tab];
+  const activeFilter = filters.some((f) => f.id === filter) ? filter : 'all';
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
     const evOf = (i) => (i.saleId && openSaleIds.has(i.saleId) ? i.saleId : 'none');
-    return inPool
+    return tabItems
       .filter((i) => !eventFilter || evOf(i) === eventFilter)
-      .filter((i) => filter === 'all' || (filter === 'web' ? onWebsite(i) : filter === 'notweb' ? !onWebsite(i) : readiness(i).includes(filter)))
+      .filter((i) => activeFilter === 'all' || (activeFilter === 'notlive' ? notLive(i) : readiness(i).includes(activeFilter)))
       .filter((i) => !s || [i.saleCode, i.sku, i.name, i.variety, i.listingDetails?.title, i.staffNote].some((f) => String(f || '').toLowerCase().includes(s)));
-  }, [inPool, q, filter, eventFilter, openSaleIds]);
+  }, [tabItems, q, activeFilter, eventFilter, openSaleIds, notLive]);
   const needs = useMemo(() => ({
-    web: inPool.filter(onWebsite).length,
-    notweb: inPool.filter((i) => !onWebsite(i)).length,
-    photo: inPool.filter((i) => !photosOf(i).length).length,
-    video: inPool.filter((i) => !videosOf(i).length).length,
-    price: inPool.filter((i) => !(Number(i.listingPrice) > 0)).length,
-  }), [inPool]);
+    notlive: tabItems.filter(notLive).length,
+    photo: tabItems.filter((i) => !photosOf(i).length).length,
+    video: tabItems.filter((i) => !videosOf(i).length).length,
+    price: tabItems.filter((i) => !(Number(i.listingPrice) > 0)).length,
+  }), [tabItems, notLive]);
 
-  // Selection (Select → tap plants → Push to website / Take off website).
-  // Only plants still in the pool count — one sold meanwhile drops out.
-  const picked = useMemo(() => inPool.filter((i) => sel.has(i.id)), [inPool, sel]);
+  // Selection (Select → tap plants → Edit / move / Sale event / Tags /
+  // Remove). Only plants still on this list count — one sold or moved
+  // meanwhile drops out.
+  const picked = useMemo(() => tabItems.filter((i) => sel.has(i.id)), [tabItems, sel]);
   const toPush = picked.filter((i) => !onWebsite(i));
   const toPull = picked.filter(onWebsite);
   const toggleSel = (id) => setSel((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next; });
-  const stopSelecting = () => { setSelecting(false); setSel(new Set()); };
+  const stopSelecting = () => { setSelecting(false); setSel(new Set()); setEditing(false); setEventFor(false); };
+  // A new list starts with nothing selected (and its own filters).
+  const setView = (v) => { if (v !== view) { stopSelecting(); setEventFilter(''); } setViewRaw(v); };
   const allShownPicked = shown.length > 0 && shown.every((i) => sel.has(i.id));
   const moveWebsite = async (dir) => {
     const list = dir === 'push' ? toPush : toPull;
@@ -271,6 +303,23 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
     setMoving(dir);
     try {
       const r = await setPoolFor(list.map((i) => i.id), dir === 'push' ? ON_WEBSITE : IN_POOL);
+      if (r) stopSelecting();
+    } finally {
+      setMoving(null);
+    }
+  };
+
+  // Bulk Remove: out of For Sale, back to plain inventory (off the website
+  // too — admins only there; the server skips website plants for the CEO).
+  const canRemove = tab !== 'website' || canWebsite;
+  const bulkRemove = async () => {
+    if (!picked.length || moving) return;
+    const n = picked.length;
+    const web = picked.some(onWebsite);
+    if (!window.confirm(`Take ${n} plant${n === 1 ? '' : 's'} out of For Sale${web ? ' and off the website' : ''}? ${n === 1 ? 'It stays' : 'They stay'} in the inventory.`)) return;
+    setMoving('remove');
+    try {
+      const r = await setPoolFor(picked.map((i) => i.id), null);
       if (r) stopSelecting();
     } finally {
       setMoving(null);
@@ -374,22 +423,31 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
   // Shown plants still missing a photo or the video — "Photos & video" walks them.
   const needMedia = useMemo(() => shown.filter((i) => readiness(i).some((m) => m === 'photo' || m === 'video')), [shown]);
 
+  const subtitle = view === 'calendar' ? 'Sale events — put plants into them.'
+    : view === 'website' ? 'Plants listed on the website.'
+      : `Plants for Palmstreet — the CSV and sale events${canWebsite ? '. Select some to move them to the website' : ''}.`;
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-gray-900">For Sale</h2>
-          <p className="text-xs text-gray-500 hidden sm:block">Plants ready to sell{canWebsite ? ' — select some and push them to the website' : ''}.</p>
+          <p className="text-xs text-gray-500 hidden sm:block">{subtitle}</p>
         </div>
-        <div className="inline-flex rounded-xl bg-gray-100 p-1">
-          {[{ id: 'pools', label: 'Pool', icon: LayoutGrid }, { id: 'calendar', label: 'Calendar', icon: CalendarDays }].map((t) => {
+        <div className="flex w-full sm:w-auto rounded-xl bg-gray-100 p-1" role="tablist">
+          {[
+            { id: 'palmstreet', label: 'Palmstreet', icon: LayoutGrid, n: counts.palmstreet },
+            { id: 'website', label: 'Website', icon: Globe, n: counts.website },
+            { id: 'calendar', label: 'Calendar', icon: CalendarDays },
+          ].map((t) => {
             const Icon = t.icon;
             return (
               <button
-                key={t.id} type="button" onClick={() => setView(t.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold ${view === t.id ? 'bg-white shadow text-gray-900' : 'text-gray-500'}`}
+                key={t.id} type="button" role="tab" aria-selected={view === t.id} onClick={() => setView(t.id)}
+                className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap ${view === t.id ? 'bg-white shadow text-gray-900' : 'text-gray-500'}`}
               >
-                <Icon className="w-4 h-4" /> {t.label}
+                <Icon className="w-4 h-4 shrink-0" /> {t.label}
+                {t.n != null && <span className={`text-xs tabular-nums ${view === t.id ? 'text-gray-500' : 'text-gray-400'}`}>{t.n}</span>}
               </button>
             );
           })}
@@ -435,7 +493,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
         />
       ) : (
         <>
-          {(shopifyOn || needs.web > 0) && (
+          {tab === 'website' && (
             <ShopifyPanel status={status?.shopify} syncing={syncing} isAdmin={isAdmin}
               onSync={() => runSync({ force: true })}
               onDismiss={async (keys) => {
@@ -445,13 +503,15 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
           )}
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button" onClick={() => setAdding(true)} disabled={unmigrated}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 active:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-40"
-            >
-              <Plus className="w-4 h-4" /> Add plants
-            </button>
-            {inPool.length > 0 && (
+            {(tab === 'palmstreet' || canWebsite) && (
+              <button
+                type="button" onClick={() => setAdding(true)} disabled={unmigrated}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 active:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-40"
+              >
+                <Plus className="w-4 h-4" /> Add plants
+              </button>
+            )}
+            {tabItems.length > 0 && (
               <button
                 type="button" onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm font-semibold ${selecting ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-300 text-gray-800 active:bg-gray-100'}`}
@@ -467,7 +527,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
                 <Camera className="w-4 h-4" /> Photos &amp; video ({needMedia.length})
               </button>
             )}
-            {needs.notweb > 0 && (
+            {tab === 'palmstreet' && tabItems.length > 0 && (
               <span className="inline-flex items-stretch rounded-lg border border-gray-300 overflow-hidden">
                 <button type="button" onClick={exportPool} title="The Palmstreet CSV of the plants not on the website" className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-gray-800 active:bg-gray-100">
                   <Download className="w-4 h-4" /> Export CSV
@@ -527,12 +587,12 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
               )}
             </div>
             <div className="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-0.5">
-              {FILTERS.map((f) => (
+              {filters.map((f) => (
                 <button
                   key={f.id} type="button" onClick={() => setFilter(f.id)}
-                  className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border ${filter === f.id ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-600'}`}
+                  className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border ${activeFilter === f.id ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-600'}`}
                 >
-                  {f.label}{f.id === 'all' ? ` · ${inPool.length}` : needs[f.id] ? ` · ${needs[f.id]}` : ''}
+                  {f.label}{f.id === 'all' ? ` · ${tabItems.length}` : needs[f.id] ? ` · ${needs[f.id]}` : ''}
                 </button>
               ))}
             </div>
@@ -555,13 +615,19 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
               </div>
               {picked.length > 0 && (
                 <div className="flex flex-wrap gap-2">
-                  {canWebsite && (
+                  <button
+                    type="button" onClick={() => setEditing(true)} disabled={!!moving}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white text-gray-900 active:bg-gray-200 text-sm font-semibold disabled:opacity-40"
+                  >
+                    <Pencil className="w-4 h-4" /> Edit ({picked.length})
+                  </button>
+                  {canWebsite && toPush.length > 0 && (
                     <button
-                      type="button" onClick={() => moveWebsite('push')} disabled={!toPush.length || !!moving}
+                      type="button" onClick={() => moveWebsite('push')} disabled={!!moving}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-500 active:bg-emerald-600 text-white text-sm font-semibold disabled:opacity-40"
                     >
                       {moving === 'push' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
-                      Push to website{toPush.length ? ` (${toPush.length})` : ''}
+                      Move to website ({toPush.length})
                     </button>
                   )}
                   {canWebsite && toPull.length > 0 && (
@@ -570,7 +636,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/15 active:bg-white/25 text-sm font-semibold disabled:opacity-40"
                     >
                       {moving === 'pull' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />}
-                      Take off website ({toPull.length})
+                      Move to Palmstreet ({toPull.length})
                     </button>
                   )}
                   <button
@@ -585,17 +651,31 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
                   >
                     <Printer className="w-4 h-4" /> Tags ({picked.length})
                   </button>
+                  {canRemove && (
+                    <button
+                      type="button" onClick={bulkRemove} disabled={!!moving}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-red-500/90 active:bg-red-600 text-white text-sm font-semibold disabled:opacity-40"
+                    >
+                      {moving === 'remove' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                      Remove ({picked.length})
+                    </button>
+                  )}
                 </div>
               )}
-              {canWebsite && picked.length > 0 && !toPush.length && (
-                <div className="text-[11px] text-gray-300">All selected plants are already on the website.</div>
+              {!canWebsite && tab === 'website' && picked.length > 0 && (
+                <div className="text-[11px] text-gray-300">Only an admin can take plants off the website.</div>
               )}
             </div>
           )}
 
           {shown.length === 0 ? (
             <div className="text-center text-sm text-gray-400 bg-white border border-dashed border-gray-200 rounded-2xl py-10 px-4">
-              {inPool.length ? 'Nothing matches.' : `The pool is empty — tap Add plants and scan their tags. New plants start at ${nextLetter}1.`}
+              {tabItems.length ? 'Nothing matches.'
+                : tab === 'website'
+                  ? (canWebsite ? 'Nothing on the website yet — tap Add plants, or select plants on the Palmstreet tab and tap Move to website.'
+                    : 'Nothing on the website yet. An admin puts plants there.')
+                  : inPool.length ? 'Every plant is on the website — tap Add plants to bring more in.'
+                    : `For Sale is empty — tap Add plants and scan their tags. New plants start at ${nextLetter}1.`}
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
@@ -626,7 +706,20 @@ export function ForSaleView({ items, sales, isBae, isAdmin, showToast, onItemsMe
       )}
 
       {adding && (
-        <AddPlantsSheet items={items} onAdd={addToPool} onClose={() => setAdding(false)} showToast={showToast} />
+        <AddPlantsSheet items={items} target={addTo} onAdd={addToPool} onClose={() => setAdding(false)} showToast={showToast} />
+      )}
+      {editing && picked.length > 0 && (
+        <BulkEditSheet
+          items={picked}
+          notesOn={notesOn}
+          showToast={showToast}
+          onMerged={onItemsMerged}
+          onSaved={(ids) => {
+            const web = ids.filter((id) => onWebsite(byIdRef.current.get(id)));
+            if (web.length) runSync({ itemIds: web, quiet: true });
+          }}
+          onClose={(saved) => (saved ? stopSelecting() : setEditing(false))}
+        />
       )}
       {walk && (
         <MediaWalkthrough

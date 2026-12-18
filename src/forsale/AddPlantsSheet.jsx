@@ -8,9 +8,11 @@ import { findBySaleCode } from './saleCode.js';
 // Step 1 of adding plants: scan their tags (camera or the bench scanner) or
 // search by SKU / name, collect a list, add them to the pool in one go —
 // each gets its short code on the way in. Step 2 (MediaWalkthrough, opened by
-// the tab) goes through them one by one for photos, video and price. Pushing
-// to the website is a separate step (select them in the pool).
-export function AddPlantsSheet({ items, onAdd, onClose, showToast }) {
+// the tab) goes through them one by one for photos, video and price.
+// target: the list they join — 'palmstreet', or 'website' (an admin adding
+// on the Website tab: they go straight onto the website).
+export function AddPlantsSheet({ items, target = 'palmstreet', onAdd, onClose, showToast }) {
+  const toWeb = target === 'website';
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState([]);       // ids, newest first
   const [camera, setCamera] = useState(false);
@@ -82,7 +84,7 @@ export function AddPlantsSheet({ items, onAdd, onClose, showToast }) {
   const pickedItems = picked.map((id) => byId.get(id)).filter(Boolean);
 
   return (
-    <Modal title="Add plants to For Sale" onClose={onClose} size="lg">
+    <Modal title={toWeb ? 'Add plants to the website' : 'Add plants to Palmstreet'} onClose={onClose} size="lg">
       <div className="space-y-3">
         <div className="flex gap-2">
           <div className="relative flex-1">
@@ -153,7 +155,7 @@ export function AddPlantsSheet({ items, onAdd, onClose, showToast }) {
           className="w-full py-3 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white font-semibold disabled:opacity-40 flex items-center justify-center gap-2"
         >
           {busy === 'media' && <Loader2 className="w-4 h-4 animate-spin" />}
-          Add {pickedItems.length || ''} to For Sale · next: photos &amp; video
+          Add {pickedItems.length || ''} to {toWeb ? 'the website' : 'Palmstreet'} · next: photos &amp; video
           <ChevronRight className="w-4 h-4" />
         </button>
         <button
@@ -163,7 +165,10 @@ export function AddPlantsSheet({ items, onAdd, onClose, showToast }) {
           {busy === 'plain' && <Loader2 className="w-3 h-3 animate-spin" />}
           Just add them — photos later
         </button>
-        <p className="text-[11px] text-gray-500 text-center">Each plant gets a short code (like KM42) for its tag. Next you'll go through them one by one: several photos, one video and a price each.</p>
+        <p className="text-[11px] text-gray-500 text-center">
+          Each plant gets a short code (like A12) for its tag. Next you'll go through them one by one: photos, video and a price each.
+          {toWeb ? ' They list on the website once each has a photo and a price.' : ''}
+        </p>
       </div>
       {camera && (
         <CameraScanner
