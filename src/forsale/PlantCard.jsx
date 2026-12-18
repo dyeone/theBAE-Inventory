@@ -14,7 +14,8 @@ const TONE = {
 // PlantSheet, or (selecting) ticks it.
 // event: the upcoming sale event it's in (or null), shown as a chip in that
 // event kind's colour. Its team note (staffNote) shows as one line.
-export function PlantCard({ item, event, pausedSaleIds, shopifyConnected, selecting, selected, uploading, onClick }) {
+// confirmed: the CEO confirmed its name, price and event (confirm.js).
+export function PlantCard({ item, event, pausedSaleIds, shopifyConnected, selecting, selected, uploading, confirmed, onClick }) {
   const missing = readiness(item);
   const shots = photosOf(item);
   const photoCount = shots.length;
@@ -76,6 +77,11 @@ export function PlantCard({ item, event, pausedSaleIds, shopifyConnected, select
         {event && (
           <div className={`self-start max-w-full inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-medium ${evSt.chip}`} title={evSt.label}>
             <CalendarDays className="w-3 h-3 shrink-0" /> <span className="truncate">{event.name}</span>
+          </div>
+        )}
+        {confirmed && (
+          <div className="flex items-center gap-1 text-[11px] font-medium text-emerald-700" title={confirmed.by ? `Confirmed by ${confirmed.by}` : undefined}>
+            <Check className="w-3 h-3 shrink-0" strokeWidth={3} /> Confirmed
           </div>
         )}
         {item.staffNote && (

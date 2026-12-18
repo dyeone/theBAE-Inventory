@@ -1462,6 +1462,7 @@ function StaffOrAdminInventory() {
             sales={sales}
             isBae={activeBrand === 'bae'}
             isAdmin={isAdmin}
+            userName={currentUser.displayName || currentUser.username}
             varieties={varieties}
             sellers={sellers}
             onSellerAdded={(s) => setSellers((prev) => [...prev.filter((x) => x.id !== s.id), s].sort((a, b) => String(a.name).localeCompare(String(b.name))))}
@@ -1474,10 +1475,10 @@ function StaffOrAdminInventory() {
                 await api.upsertSales([data]);
                 const fresh = await api.getSales();
                 setSales([...fresh].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)));
-                showToast('Sale event created');
+                showToast(data.id ? 'Sale event updated' : 'Sale event created');
                 return true;
               } catch (e) {
-                showToast(e.message || 'Failed to create the event', 'error');
+                showToast(e.message || 'Could not save the event', 'error');
                 return false;
               }
             }}

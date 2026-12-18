@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, Search, Download, RefreshCw, Printer, Store, CalendarDays, LayoutGrid, AlertTriangle, Loader2, X, HardDrive, Camera,
-  CheckSquare, Globe, Undo2, Pencil, Trash2, ScanLine,
+  CheckSquare, Globe, Undo2, Pencil, Trash2, ScanLine, CheckCheck,
 } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
 import { SellerIntakeModal } from '../sales/SellerIntakeModal.jsx';
@@ -14,7 +14,8 @@ import { BulkEditSheet } from './BulkEditSheet.jsx';
 import { SaleCalendar } from './SaleCalendar.jsx';
 import { MediaWalkthrough } from './MediaWalkthrough.jsx';
 import { useMediaUploads } from './useMediaUploads.js';
-import { IN_POOL, ON_WEBSITE, poolItems, onWebsite, openSaleIdSet, pauseSaleIdSet, openEvents, readiness, photosOf, videosOf, shopifyBadge } from './pools.js';
+import { confirmation } from './confirm.js';
+import { IN_POOL, ON_WEBSITE, isForSale, poolItems, onWebsite, openSaleIdSet, pauseSaleIdSet, openEvents, readiness, photosOf, videosOf, shopifyBadge } from './pools.js';
 import { exportPoolToPalmstreet, exportPalmstreetCsv, MEDIA_SEPARATORS } from '../sales/palmstreetExport.js';
 import { parseSeriesCode, nextSeries, seriesMax, seriesCode, codeRange, sortByCode, compareByCode } from './saleCode.js';
 
@@ -58,11 +59,12 @@ const FILTERS = {
 // Website (listed on the Shopify store). Select plants on either → Edit
 // (price, listing name, note), Sale event, Tags, Remove, or move them to the
 // other list. What's on the website is an admin's call (the CEO runs the
-// rest of the tab, 2026-11-20). Plus a calendar of sale events to put plants
+// rest of the tab, 2026-11-20, and confirms each plant's name, price and
+// event, 2026-12-18 — confirm.js). Plus a calendar of sale events to put plants
 // into. Phone first. Adding plants goes straight on to their photos
 // (MediaWalkthrough); every upload runs in the tab's background uploader
 // (useMediaUploads).
-export function ForSaleView({ items, sales, isBae, isAdmin, varieties, sellers, onSellerAdded, onReloadSellers, showToast, onItemsMerged, onPrintLabels, onSaveSale }) {
+export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties, sellers, onSellerAdded, onReloadSellers, showToast, onItemsMerged, onPrintLabels, onSaveSale }) {
   // 'pools' (before the two lists) opens on Palmstreet.
   const [view, setViewRaw] = useStored('forsale.view', 'palmstreet', TABS);
   const [selecting, setSelecting] = useState(false);
@@ -298,23 +300,36 @@ export function ForSaleView({ items, sales, isBae, isAdmin, varieties, sellers, 
   const tab = view === 'website' ? 'website' : 'palmstreet';
   const counts = useMemo(() => ({ palmstreet: inPool.filter(inTab('palmstreet')).length, website: inPool.filter(onWebsite).length }), [inPool]);
   const tabItems = useMemo(() => inPool.filter(inTab(tab)), [inPool, tab]);
+  // The CEO's check of each plant. Admins see where it stands once the CEO
+  // has started (a brand nobody confirms for shows nothing).
+  const reviews = !isAdmin;
+  const confirmedOf = useCallback((i) => confirmation(i, openSaleIds), [openSaleIds]);
+  const showConfirm = reviews || tabItems.some((i) => i.listingDetails?.confirmed);
   const notLive = useCallback((i) => shopifyBadge(i, pausedSaleIds, shopifyOn).tone !== 'ok', [pausedSaleIds, shopifyOn]);
-  const filters = FILTERS[tab];
+  const filters = showConfirm ? [FILTERS[tab][0], { id: 'confirm', label: 'To confirm' }, ...FILTERS[tab].slice(1)] : FILTERS[tab];
   const activeFilter = filters.some((f) => f.id === filter) ? filter : 'all';
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
     const evOf = (i) => (i.saleId && openSaleIds.has(i.saleId) ? i.saleId : 'none');
     return tabItems
       .filter((i) => !eventFilter || evOf(i) === eventFilter)
-      .filter((i) => activeFilter === 'all' || (activeFilter === 'notlive' ? notLive(i) : readiness(i).includes(activeFilter)))
+      .filter((i) => activeFilter === 'all' || (activeFilter === 'notlive' ? notLive(i) : activeFilter === 'confirm' ? !confirmedOf(i) : readiness(i).includes(activeFilter)))
       .filter((i) => !s || [i.saleCode, i.sku, i.name, i.variety, i.listingDetails?.title, i.staffNote].some((f) => String(f || '').toLowerCase().includes(s)));
-  }, [tabItems, q, activeFilter, eventFilter, openSaleIds, notLive]);
+  }, [tabItems, q, activeFilter, eventFilter, openSaleIds, notLive, confirmedOf]);
   const needs = useMemo(() => ({
     notlive: tabItems.filter(notLive).length,
+    confirm: tabItems.filter((i) => !confirmedOf(i)).length,
     photo: tabItems.filter((i) => !photosOf(i).length).length,
     video: tabItems.filter((i) => !videosOf(i).length).length,
     price: tabItems.filter((i) => !(Number(i.listingPrice) > 0)).length,
-  }), [tabItems, notLive]);
+  }), [tabItems, notLive, confirmedOf]);
+  // Confirming walks the plants shown, in code order, from the one that's
+  // open — round to the ones skipped earlier at the end.
+  const toConfirm = shown.filter((i) => !confirmedOf(i));
+  const nextToConfirm = (cur) => {
+    const rest = toConfirm.filter((i) => i.id !== cur.id);
+    return rest.find((i) => compareByCode(i, cur) > 0) || rest[0] || null;
+  };
 
   // Selection (Select → tap plants → Edit / move / Sale event / Tags /
   // Remove). Only plants still on this list count — one sold or moved
@@ -453,6 +468,14 @@ export function ForSaleView({ items, sales, isBae, isAdmin, varieties, sellers, 
   // Shown plants still missing a photo or the video — "Photos & video" walks them.
   const needMedia = useMemo(() => shown.filter((i) => readiness(i).some((m) => m === 'photo' || m === 'video')), [shown]);
 
+  // The CEO's version of a plant's window. One opened from the calendar is
+  // confirmed on its own; a plant no longer for sale has nothing to confirm.
+  const reviewFor = (i) => {
+    if (!reviews || !i.salePool || !isForSale(i)) return null;
+    const next = view === 'calendar' ? null : nextToConfirm(i);
+    return { by: userName, left: needs.confirm, hasNext: !!next, onNext: () => setOpenId(next?.id ?? null) };
+  };
+
   const subtitle = view === 'calendar' ? 'Sale events — put plants into them.'
     : view === 'website' ? 'Plants listed on the website.'
       : `Plants for Palmstreet — the CSV and sale events${canWebsite ? '. Select some to move them to the website' : ''}.`;
@@ -533,6 +556,14 @@ export function ForSaleView({ items, sales, isBae, isAdmin, varieties, sellers, 
           )}
 
           <div className="flex flex-wrap items-center gap-2">
+            {reviews && toConfirm.length > 0 && (
+              <button
+                type="button" onClick={() => { stopSelecting(); setOpenId(toConfirm[0].id); }}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg bg-gray-900 active:bg-gray-700 text-white text-sm font-semibold"
+              >
+                <CheckCheck className="w-4 h-4" /> Confirm plants ({toConfirm.length})
+              </button>
+            )}
             {(tab === 'palmstreet' || canWebsite) && (
               <>
                 <button
@@ -738,6 +769,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, varieties, sellers, 
                   pausedSaleIds={pausedSaleIds}
                   shopifyConnected={shopifyOn}
                   uploading={uploadingIds.has(i.id)}
+                  confirmed={confirmedOf(i)}
                   selecting={selecting}
                   selected={selecting && sel.has(i.id)}
                   onClick={() => (selecting ? toggleSel(i.id) : setOpenId(i.id))}
@@ -811,6 +843,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, varieties, sellers, 
           notesOn={notesOn}
           showToast={showToast}
           uploads={uploads}
+          review={reviewFor(openItem)}
           onClose={() => setOpenId(null)}
           onMerged={onItemsMerged}
           onSyncShopify={(ids) => runSync({ itemIds: ids })}

@@ -1,5 +1,5 @@
 import { useMemo, useState, lazy, Suspense } from 'react';
-import { ChevronLeft, ChevronRight, Plus, Download, Copy, X, Loader2, Search, Video } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Download, Copy, X, Loader2, Search, Video, Pencil } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
 import { canGoLive } from '../sales/liveStatus.js';
 import { eventStyle, saleDay, ymd, money, isForSale, facebookPost, eventHolds, isUnsoldInEvent, photosOf } from './pools.js';
@@ -23,12 +23,14 @@ function timeOf(sale) {
 
 // Calendar of sale events — Palmstreet lives, Facebook sales, TikTok lives.
 // Events are the same `sales` rows the Sale tab uses; plants go into one
-// from the For Sale pools.
+// from the For Sale pools. Every event, past and closed ones too, can be
+// edited here (2026-12-18, operator: "user should be able to edit the name
+// [and] all details of all events").
 export function SaleCalendar({ items, sales, isBae, showToast, onSaveSale, onEventAssign, onEventUnassign, onExportEvent, onOpenPlant }) {
   const today = ymd(new Date());
   const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() }; });
   const [day, setDay] = useState(today);
-  const [creating, setCreating] = useState(null);   // initial form values
+  const [form, setForm] = useState(null);   // the event form's starting values (with an id = editing that event)
   const [openId, setOpenId] = useState(null);
 
   const byDay = useMemo(() => {
@@ -69,19 +71,24 @@ export function SaleCalendar({ items, sales, isBae, showToast, onSaveSale, onEve
     const st = eventStyle(s);
     const c = counts.get(s.id) || { staged: 0, sold: 0 };
     return (
-      <button key={s.id} type="button" onClick={() => setOpenId(s.id)} className="w-full text-left flex items-center gap-3 px-3 py-2.5 bg-white border border-gray-200 rounded-xl active:bg-gray-50">
-        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${st.dot}`} />
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold text-gray-900 truncate">{s.name}</div>
-          <div className="text-xs text-gray-500 truncate">
-            {st.label}{saleDay(s) ? ` · ${saleDay(s)}` : ''}{timeOf(s) ? ` · ${timeOf(s)}` : ''}{s.status === 'closed' ? ' · closed' : ''}
+      <div key={s.id} className="flex items-stretch bg-white border border-gray-200 rounded-xl overflow-hidden">
+        <button type="button" onClick={() => setOpenId(s.id)} className="flex-1 min-w-0 text-left flex items-center gap-3 px-3 py-2.5 active:bg-gray-50">
+          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${st.dot}`} />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold text-gray-900 truncate">{s.name}</div>
+            <div className="text-xs text-gray-500 truncate">
+              {st.label}{saleDay(s) ? ` · ${saleDay(s)}` : ''}{timeOf(s) ? ` · ${timeOf(s)}` : ''}{s.status === 'closed' ? ' · closed' : ''}
+            </div>
           </div>
-        </div>
-        <div className="text-right shrink-0">
-          <div className="text-sm font-semibold text-gray-900">{c.staged}</div>
-          <div className="text-[10px] text-gray-500">{c.sold ? `${c.sold} sold` : 'plants'}</div>
-        </div>
-      </button>
+          <div className="text-right shrink-0">
+            <div className="text-sm font-semibold text-gray-900">{c.staged}</div>
+            <div className="text-[10px] text-gray-500">{c.sold ? `${c.sold} sold` : 'plants'}</div>
+          </div>
+        </button>
+        <button type="button" onClick={() => setForm(s)} aria-label={`Edit ${s.name}`} title="Edit event" className="px-3.5 border-l border-gray-100 text-gray-500 hover:text-gray-900 active:bg-gray-100">
+          <Pencil className="w-4 h-4" />
+        </button>
+      </div>
     );
   };
 
@@ -132,7 +139,7 @@ export function SaleCalendar({ items, sales, isBae, showToast, onSaveSale, onEve
             {new Date(`${day}T12:00:00`).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}
           </h3>
           <button
-            type="button" onClick={() => setCreating({ date: day, platform: 'Palmstreet' })}
+            type="button" onClick={() => setForm({ date: day, platform: 'Palmstreet' })}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-sm font-semibold active:bg-emerald-700"
           >
             <Plus className="w-4 h-4" /> New event
@@ -150,19 +157,6 @@ export function SaleCalendar({ items, sales, isBae, showToast, onSaveSale, onEve
         </div>
       )}
 
-      {creating && (
-        <Suspense fallback={null}>
-          <SaleFormModal
-            initial={creating}
-            isBae={isBae}
-            onClose={() => setCreating(null)}
-            onSave={async (data) => {
-              const ok = await onSaveSale(data);
-              if (ok) { setCreating(null); setDay(data.date || day); }
-            }}
-          />
-        </Suspense>
-      )}
       {openSale && (
         <EventSheet
           sale={openSale}
@@ -174,7 +168,25 @@ export function SaleCalendar({ items, sales, isBae, showToast, onSaveSale, onEve
           onEventUnassign={onEventUnassign}
           onExportEvent={onExportEvent}
           onOpenPlant={onOpenPlant}
+          onEdit={() => setForm(openSale)}
         />
+      )}
+      {/* After the event window, so editing opens on top of it. */}
+      {form && (
+        <Suspense fallback={null}>
+          <SaleFormModal
+            initial={form}
+            isBae={isBae}
+            onClose={() => setForm(null)}
+            onSave={async (data) => {
+              if (!(await onSaveSale(data))) return;
+              setForm(null);
+              // Follow the event to its (new) day.
+              const d = new Date(`${data.date}T12:00:00`);
+              if (!isNaN(d)) { setDay(data.date); setCursor({ y: d.getFullYear(), m: d.getMonth() }); }
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );
@@ -182,7 +194,7 @@ export function SaleCalendar({ items, sales, isBae, showToast, onSaveSale, onEve
 
 // One event: its plants, add more from the pools, take unsold ones out,
 // and the per-platform hand-off (Palmstreet CSV / Facebook post text).
-function EventSheet({ sale, items, sales, showToast, onClose, onEventAssign, onEventUnassign, onExportEvent, onOpenPlant }) {
+function EventSheet({ sale, items, sales, showToast, onClose, onEventAssign, onEventUnassign, onExportEvent, onOpenPlant, onEdit }) {
   const [picking, setPicking] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const st = eventStyle(sale);
@@ -228,6 +240,9 @@ function EventSheet({ sale, items, sales, showToast, onClose, onEventAssign, onE
               <Plus className="w-4 h-4" /> Add plants
             </button>
           )}
+          <button type="button" onClick={onEdit} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100">
+            <Pencil className="w-4 h-4" /> Edit event
+          </button>
           {isPalmstreet && plants.length > 0 && (
             <button type="button" onClick={() => onExportEvent(sale)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800">
               <Download className="w-4 h-4" /> Palmstreet CSV
