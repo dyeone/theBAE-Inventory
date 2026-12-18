@@ -1275,6 +1275,7 @@ function PreSaleRow({ item, number, numbered, busy, showToast, sellerName, selec
     quantity: parseInt(form.quantity, 10) || 1,
     imageUrl: form.imageUrl?.trim() || null,
     listingDetails: {
+      ...(d.confirmed ? { confirmed: d.confirmed } : {}),   // the CEO's check (forsale/confirm.js)
       title: form.title?.trim() || '',
       description: form.description?.trim() || '',
       variations: form.v.map(x => ({ name: x.name.trim(), value: x.value.trim() })),

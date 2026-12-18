@@ -1,24 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Printer, Trash2, RefreshCw, Loader2, Globe, Undo2 } from 'lucide-react';
+import { Printer, Trash2, RefreshCw, Loader2, Globe, Undo2, Check } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
 import { api } from '../api.js';
 import { MediaEditor } from './MediaEditor.jsx';
-import { IN_POOL, ON_WEBSITE, onWebsite, shopifyBadge, money, openEvents, isWebsiteSale } from './pools.js';
+import { IN_POOL, ON_WEBSITE, onWebsite, shopifyBadge, money, openEvents, isWebsiteSale, photosOf, videosOf } from './pools.js';
+import { bulkChanges, draftOf, listingName, readPrice } from './bulkEdit.js';
+import { confirmation, confirmRow } from './confirm.js';
 import { EventChoices } from './EventChoices.jsx';
 import { canGoLive } from '../sales/liveStatus.js';
 
 const TONE_TEXT = { ok: 'text-green-700', wait: 'text-gray-600', warn: 'text-amber-700', error: 'text-red-700' };
 
 // One plant's For Sale details: its photos and videos (shoot or pick on the
-// phone — they upload in the background), price, the team's note on it, the
+// phone — they upload in the background), name, price, the team's note, the
 // website (push it there / take it off — admins only — and what its listing
 // is doing), its sale event, and tag.
 // canWebsite: may push to / take off the website (the CEO can't, 2026-11-20).
 // notesOn: migration 0055 is in (staffNote exists).
+// review: the CEO's version (2026-12-18) — confirm the name, the price and the
+// sale event, then on to the next plant: { by, left, hasNext, onNext }. null =
+// the admin's version.
 export function PlantSheet({
   item, sales, openSaleIds, pausedSaleIds, shopifyConnected, canWebsite, notesOn, showToast, uploads,
-  onClose, onMerged, onSyncShopify, onPrintLabel, onSetPool, onEventAssign, onEventUnassign,
+  review, onClose, onMerged, onSyncShopify, onPrintLabel, onSetPool, onEventAssign, onEventUnassign,
 }) {
+  const [name, setName] = useState(listingName(item));
+  const [nameBusy, setNameBusy] = useState(false);
   const [price, setPrice] = useState(item.listingPrice != null && Number(item.listingPrice) > 0 ? String(item.listingPrice) : '');
   const [priceBusy, setPriceBusy] = useState(false);
   const [note, setNote] = useState(item.staffNote || '');
@@ -26,6 +33,8 @@ export function PlantSheet({
   const savedNote = useRef(item.staffNote || '');
   const [poolBusy, setPoolBusy] = useState(false);
   const [eventBusy, setEventBusy] = useState(null);
+  const [noEvent, setNoEvent] = useState(false);   // "No event" tapped on a plant that's in none
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const web = onWebsite(item);
   const followShopify = () => { if (web) onSyncShopify([item.id]); };
@@ -37,6 +46,7 @@ export function PlantSheet({
 
   // Into an event (moving it out of the one it's in, on purpose), or out.
   const pickEvent = async (saleId) => {
+    if (saleId === null) setNoEvent(true);
     if (saleId === (openEvent?.id ?? null)) return;
     const code = item.saleCode || item.sku;
     if (openEvent && item.lotNumber && !window.confirm(`${code} is #${item.lotNumber} in ${openEvent.name}'s lineup. ${saleId ? 'Move it' : 'Take it out'} anyway?`)) return;
@@ -46,6 +56,45 @@ export function PlantSheet({
       else await onEventUnassign(openEvent.id, [item.id]);
     } finally {
       setEventBusy(null);
+    }
+  };
+
+  const confirmed = confirmation(item, openSaleIds);
+  // No event isn't assumed: a plant in none needs "No event" tapped (or
+  // confirmed that way before).
+  const eventChosen = !!openEvent || noEvent || !!confirmed;
+
+  // The listing name (both stores, the tag); the inventory's own name stays.
+  const saveName = async () => {
+    const { rows: [row] } = bulkChanges([item], new Map([[item.id, { ...draftOf(item), title: name }]]));
+    if (!name.trim() || !row || nameBusy) return;
+    setNameBusy(true);
+    try {
+      await api.upsertItems([row]);
+      onMerged([row]);
+      setName(listingName({ ...item, ...row }));
+      showToast('Name saved');
+      followShopify();
+    } catch (err) {
+      showToast(err.message || 'Could not save the name', 'error');
+    } finally {
+      setNameBusy(false);
+    }
+  };
+
+  const confirm = async () => {
+    const { row, error } = confirmRow(item, { title: name, price }, { openSaleIds, by: review.by });
+    if (error) { showToast(error, 'error'); return; }
+    setConfirmBusy(true);
+    try {
+      await api.upsertItems([row]);
+      onMerged([row]);
+      followShopify();
+      showToast(`${item.saleCode || item.sku} confirmed`);
+      review.onNext();
+    } catch (err) {
+      showToast(err.message || 'Could not save — try again', 'error');
+      setConfirmBusy(false);
     }
   };
 
@@ -103,27 +152,212 @@ export function PlantSheet({
     }
   };
 
-  const title = item.listingDetails?.title || item.name || item.sku;
   const priceDirty = price !== '' && Number(price) !== Number(item.listingPrice);
+  const nameDirty = name.replace(/\s+/g, ' ').trim() !== listingName(item);
+
+  // The boxes, in the order each role works in (see the return below).
+  const noteBlock = (
+    <div>
+      <label className="block text-xs font-semibold text-gray-600 mb-1">
+        Note <span className="font-normal text-gray-400">· for the team, never shown to buyers</span>
+      </label>
+      {notesOn ? (
+        <>
+          <textarea
+            value={note} onChange={(e) => setNote(e.target.value)} onBlur={saveNote}
+            rows={2} maxLength={1000} placeholder="Anything the team should know about this plant"
+            className="input text-base resize-y"
+          />
+          {(noteDirty || noteBusy) && (
+            <div className="mt-1.5 flex justify-end">
+              <button
+                type="button" onClick={saveNote} disabled={noteBusy}
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-sm font-semibold disabled:opacity-50"
+              >
+                {noteBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save note'}
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <p className="text-xs text-gray-500">Notes need migration <b>0055_plant_videos_notes</b> — run it in the Supabase SQL editor.</p>
+      )}
+    </div>
+  );
+  const websiteBlock = (
+    <div>
+      <label className="block text-xs font-semibold text-gray-600 mb-1">Website</label>
+      {!canWebsite ? (
+        <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+          {web ? 'On the website.' : 'Not on the website.'} <span className="text-gray-500">Only an admin can {web ? 'take it off' : 'push it there'}.</span>
+        </p>
+      ) : web ? (
+        <button
+          type="button" disabled={poolBusy} onClick={() => setPool(IN_POOL)}
+          className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg border-2 border-gray-200 text-sm font-semibold text-gray-700 active:bg-gray-50 disabled:opacity-50"
+        >
+          {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />} Take off website — move to Palmstreet
+        </button>
+      ) : (
+        <button
+          type="button" disabled={poolBusy} onClick={() => setPool(ON_WEBSITE)}
+          className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-emerald-600 active:bg-emerald-700 text-sm font-semibold text-white disabled:opacity-50"
+        >
+          {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />} Move to website
+        </button>
+      )}
+      {badge && (
+        <div className={`mt-2 text-xs ${TONE_TEXT[badge.tone]} flex items-start gap-2`}>
+          <span className="font-semibold shrink-0">On the website: {badge.label}.</span>
+          <span className="flex-1">{badge.detail}</span>
+          {shopifyConnected && (
+            <button type="button" onClick={() => onSyncShopify([item.id])} className="shrink-0 inline-flex items-center gap-1 text-gray-600 underline">
+              <RefreshCw className="w-3 h-3" /> Sync
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+  const eventHints = (
+    <>
+      {openEvent && isWebsiteSale(openEvent) && !web && (
+        <p className="mt-1.5 text-xs text-indigo-700">In a website sale — {canWebsite ? 'move it to the website above' : 'an admin needs to move it to the website'} so it's listed there.</p>
+      )}
+      {openEvent && !isWebsiteSale(openEvent) && web && (
+        <p className="mt-1.5 text-xs text-amber-700">Hidden on the website while it's in {openEvent.name}.</p>
+      )}
+    </>
+  );
+  const infoBlock = (
+    <div className="text-xs text-gray-500 space-y-0.5">
+      <div>SKU <span className="font-mono text-gray-700">{item.sku}</span> · {item.status}{item.variety ? ` · ${item.variety}` : ''}</div>
+      {item.saleCode && <div>Code <span className="font-mono font-bold text-gray-800">{item.saleCode}</span> — on the tag and in every listing title, so the packer can find this pot.</div>}
+    </div>
+  );
+  const actionsBlock = (
+    <div className="flex gap-2 pt-1">
+      <button
+        type="button" onClick={() => onPrintLabel(item)}
+        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100"
+      >
+        <Printer className="w-4 h-4" /> Print tag
+      </button>
+      {(canWebsite || !web) && (
+        <button
+          type="button" disabled={poolBusy} onClick={() => setPool(null)}
+          className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-red-200 text-sm font-semibold text-red-700 active:bg-red-50 disabled:opacity-50"
+        >
+          <Trash2 className="w-4 h-4" /> Remove
+        </button>
+      )}
+    </div>
+  );
+  const nameInput = (
+    <input
+      type="text" value={name} maxLength={120} aria-label="Name" disabled={confirmBusy}
+      onChange={(e) => setName(e.target.value)}
+      onKeyDown={(e) => { if (e.key === 'Enter' && !review) saveName(); }}
+      className="input text-base flex-1 min-w-0"
+    />
+  );
+  const priceInput = (
+    <div className="relative flex-1">
+      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span>
+      <input
+        type="number" inputMode="decimal" min="0" step="1" value={price} aria-label="Price" disabled={confirmBusy}
+        onChange={(e) => setPrice(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !review) savePrice(); }}
+        className="input pl-7 text-base" placeholder="0"
+      />
+    </div>
+  );
+  const title = `${item.saleCode ? `${item.saleCode} · ` : ''}${listingName(item) || item.sku}`;
+
+  // The CEO: look at the plant, then 1 name, 2 price, 3 sale event, Confirm.
+  // Everything else on the plant is folded away below.
+  if (review) {
+    const missing = !name.trim() ? 'Enter the name' : !(readPrice(price) > 0) ? 'Enter a price' : !eventChosen ? 'Pick a sale event' : '';
+    const leave = (go) => {
+      if ((nameDirty || priceDirty) && !window.confirm('Leave without confirming? The name or price you typed won\'t be saved.')) return;
+      go();
+    };
+    return (
+      <Modal title={title} onClose={() => leave(onClose)} size="lg">
+        <div className="space-y-5">
+          <PlantPhotos item={item} />
+          <Step n={1} label="Name" done={!!name.trim()}>{nameInput}</Step>
+          <Step n={2} label="Price" done={readPrice(price) > 0}>{priceInput}</Step>
+          <Step n={3} label="Sale event" done={eventChosen}>
+            <EventChoices events={events} value={eventChosen ? openEvent?.id ?? null : undefined} busy={eventBusy} disabled={confirmBusy} onPick={pickEvent} />
+            {eventHints}
+          </Step>
+
+          <details className="border-t border-gray-100 pt-3">
+            <summary className="text-sm font-medium text-gray-600 cursor-pointer select-none">More — photos, note, website, tag</summary>
+            <div className="space-y-4 pt-3">
+              <MediaEditor item={item} uploads={uploads} showToast={showToast} onMerged={onMerged} onChanged={followShopify} />
+              {noteBlock}
+              {websiteBlock}
+              {infoBlock}
+              {actionsBlock}
+            </div>
+          </details>
+
+          <div className="sticky bottom-0 -mx-4 sm:-mx-5 -mb-4 sm:-mb-5 px-4 sm:px-5 py-3 bg-white border-t border-gray-200">
+            <div className="text-xs text-gray-500 mb-2 text-center">
+              {confirmed ? `Confirmed${confirmed.by ? ` by ${confirmed.by}` : ''} · ${dayOf(confirmed.at)}` : `${review.left} left to confirm`}
+            </div>
+            <div className="flex gap-2">
+              {review.hasNext && (
+                <button
+                  type="button" disabled={confirmBusy} onClick={() => leave(review.onNext)}
+                  className="px-4 py-3 rounded-xl border border-gray-300 text-sm font-semibold text-gray-700 active:bg-gray-100 disabled:opacity-50"
+                >
+                  Skip
+                </button>
+              )}
+              <button
+                type="button" disabled={confirmBusy || !!eventBusy || !!missing} onClick={confirm}
+                className="flex-1 flex items-center justify-center gap-1.5 py-3 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white font-semibold disabled:opacity-40"
+              >
+                {confirmBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : !missing && <Check className="w-4 h-4" strokeWidth={3} />}
+                {missing || (review.hasNext ? 'Confirm & next' : 'Confirm')}
+              </button>
+            </div>
+          </div>
+        </div>
+      </Modal>
+    );
+  }
 
   return (
-    <Modal title={`${item.saleCode ? `${item.saleCode} · ` : ''}${title}`} onClose={onClose} size="lg">
+    <Modal title={title} onClose={onClose} size="lg">
       <div className="space-y-4">
+        {confirmed && (
+          <p className="flex items-center gap-1.5 text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+            <Check className="w-4 h-4 shrink-0" strokeWidth={3} /> Name, price and sale event confirmed{confirmed.by ? ` by ${confirmed.by}` : ''} · {dayOf(confirmed.at)}
+          </p>
+        )}
         <MediaEditor item={item} uploads={uploads} showToast={showToast} onMerged={onMerged} onChanged={followShopify} />
 
-        {/* Price */}
         <div>
-          <label className="block text-xs font-semibold text-gray-600 mb-1">Price</label>
+          <div className="text-xs font-semibold text-gray-600 mb-1">Name <span className="font-normal text-gray-400">· on the tag and in every listing</span></div>
           <div className="flex gap-2">
-            <div className="relative flex-1">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span>
-              <input
-                type="number" inputMode="decimal" min="0" step="1" value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') savePrice(); }}
-                className="input pl-7 text-base" placeholder="0"
-              />
-            </div>
+            {nameInput}
+            <button
+              type="button" onClick={saveName} disabled={nameBusy || !nameDirty || !name.trim()}
+              className="px-4 rounded-lg bg-emerald-600 text-white text-sm font-semibold disabled:opacity-40"
+            >
+              {nameBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save'}
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <div className="text-xs font-semibold text-gray-600 mb-1">Price</div>
+          <div className="flex gap-2">
+            {priceInput}
             <button
               type="button" onClick={savePrice} disabled={priceBusy || !priceDirty}
               className="px-4 rounded-lg bg-emerald-600 text-white text-sm font-semibold disabled:opacity-40"
@@ -133,107 +367,59 @@ export function PlantSheet({
           </div>
         </div>
 
-        {/* Note */}
-        <div>
-          <label className="block text-xs font-semibold text-gray-600 mb-1">
-            Note <span className="font-normal text-gray-400">· for the team, never shown to buyers</span>
-          </label>
-          {notesOn ? (
-            <>
-              <textarea
-                value={note} onChange={(e) => setNote(e.target.value)} onBlur={saveNote}
-                rows={2} maxLength={1000} placeholder="Anything the team should know about this plant"
-                className="input text-base resize-y"
-              />
-              {(noteDirty || noteBusy) && (
-                <div className="mt-1.5 flex justify-end">
-                  <button
-                    type="button" onClick={saveNote} disabled={noteBusy}
-                    className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-sm font-semibold disabled:opacity-50"
-                  >
-                    {noteBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save note'}
-                  </button>
-                </div>
-              )}
-            </>
-          ) : (
-            <p className="text-xs text-gray-500">Notes need migration <b>0055_plant_videos_notes</b> — run it in the Supabase SQL editor.</p>
-          )}
-        </div>
+        {noteBlock}
+        {websiteBlock}
 
-        {/* Website */}
         <div>
-          <label className="block text-xs font-semibold text-gray-600 mb-1">Website</label>
-          {!canWebsite ? (
-            <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
-              {web ? 'On the website.' : 'Not on the website.'} <span className="text-gray-500">Only an admin can {web ? 'take it off' : 'push it there'}.</span>
-            </p>
-          ) : web ? (
-            <button
-              type="button" disabled={poolBusy} onClick={() => setPool(IN_POOL)}
-              className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg border-2 border-gray-200 text-sm font-semibold text-gray-700 active:bg-gray-50 disabled:opacity-50"
-            >
-              {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />} Take off website — move to Palmstreet
-            </button>
-          ) : (
-            <button
-              type="button" disabled={poolBusy} onClick={() => setPool(ON_WEBSITE)}
-              className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-emerald-600 active:bg-emerald-700 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />} Move to website
-            </button>
-          )}
-          {badge && (
-            <div className={`mt-2 text-xs ${TONE_TEXT[badge.tone]} flex items-start gap-2`}>
-              <span className="font-semibold shrink-0">On the website: {badge.label}.</span>
-              <span className="flex-1">{badge.detail}</span>
-              {shopifyConnected && (
-                <button type="button" onClick={() => onSyncShopify([item.id])} className="shrink-0 inline-flex items-center gap-1 text-gray-600 underline">
-                  <RefreshCw className="w-3 h-3" /> Sync
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Sale event */}
-        <div>
-          <label className="block text-xs font-semibold text-gray-600 mb-1">Sale event</label>
+          <div className="text-xs font-semibold text-gray-600 mb-1">Sale event</div>
           {eventable ? (
             <EventChoices events={events} value={openEvent?.id ?? null} busy={eventBusy} onPick={pickEvent} />
           ) : (
             <p className="text-xs text-gray-500">A plant that's {item.status} can't go in a sale event — make it available first.</p>
           )}
-          {openEvent && isWebsiteSale(openEvent) && !web && (
-            <p className="mt-1.5 text-xs text-indigo-700">In a website sale — {canWebsite ? 'move it to the website above' : 'an admin needs to move it to the website'} so it's listed there.</p>
-          )}
-          {openEvent && !isWebsiteSale(openEvent) && web && (
-            <p className="mt-1.5 text-xs text-amber-700">Hidden on the website while it's in {openEvent.name}.</p>
-          )}
+          {eventHints}
         </div>
 
-        <div className="text-xs text-gray-500 space-y-0.5">
-          <div>SKU <span className="font-mono text-gray-700">{item.sku}</span> · {item.status}{item.variety ? ` · ${item.variety}` : ''}</div>
-          {item.saleCode && <div>Code <span className="font-mono font-bold text-gray-800">{item.saleCode}</span> — on the tag and in every listing title, so the packer can find this pot.</div>}
-        </div>
-
-        <div className="flex gap-2 pt-1">
-          <button
-            type="button" onClick={() => onPrintLabel(item)}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100"
-          >
-            <Printer className="w-4 h-4" /> Print tag
-          </button>
-          {(canWebsite || !web) && (
-            <button
-              type="button" disabled={poolBusy} onClick={() => setPool(null)}
-              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-red-200 text-sm font-semibold text-red-700 active:bg-red-50 disabled:opacity-50"
-            >
-              <Trash2 className="w-4 h-4" /> Remove
-            </button>
-          )}
-        </div>
+        {infoBlock}
+        {actionsBlock}
       </div>
     </Modal>
+  );
+}
+
+const dayOf = (iso) => {
+  const d = new Date(iso);
+  return isNaN(d) ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+};
+
+// One numbered thing to check; the number turns green once it's filled in.
+function Step({ n, label, done, children }) {
+  return (
+    <div>
+      <div className="flex items-center gap-2 mb-1.5">
+        <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${done ? 'bg-emerald-600 text-white' : 'bg-gray-200 text-gray-700'}`}>{n}</span>
+        <span className="text-sm font-semibold text-gray-900">{label}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// The plant's photos and videos big enough to tell which plant it is.
+function PlantPhotos({ item }) {
+  const photos = photosOf(item);
+  const videos = videosOf(item);
+  if (!photos.length && !videos.length) {
+    return <div className="rounded-xl border border-dashed border-gray-300 py-8 text-center text-sm text-gray-500">No photo yet</div>;
+  }
+  return (
+    <div className="flex gap-2 overflow-x-auto">
+      {photos.map((url) => (
+        <a key={url} href={url} target="_blank" rel="noreferrer" title="Open full size" className="shrink-0">
+          <img src={url} alt="" className="h-64 max-w-[80vw] sm:max-w-sm rounded-xl object-cover bg-gray-100" />
+        </a>
+      ))}
+      {videos.map((url) => <video key={url} src={url} controls playsInline preload="metadata" className="h-64 rounded-xl bg-gray-900 shrink-0" />)}
+    </div>
   );
 }

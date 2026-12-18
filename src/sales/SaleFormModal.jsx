@@ -55,20 +55,29 @@ export function SaleFormModal({ initial, onSave, onClose, isBae }) {
     notes: initial?.notes || '',
   });
 
-  const handleSave = () => {
-    if (!form.name.trim()) return;
+  const [saving, setSaving] = useState(false);
+  // An event without a date would drop off the calendar.
+  const ready = !!form.name.trim() && !!form.date;
+
+  const handleSave = async () => {
+    if (!ready || saving) return;
     const startTime = toIsoLocal(form.date, form.startTimeHm);
-    onSave({
-      ...(initial?.id ? { id: initial.id } : {}),
-      name: form.name.trim(),
-      date: form.date,
-      startTime,
-      durationMinutes: parseInt(form.durationMinutes, 10) || null,
-      itemTypes: form.itemTypes,
-      platform: form.platform,
-      notes: form.notes,
-      ...(isEdit ? {} : { status: 'ongoing' }),
-    });
+    setSaving(true);
+    try {
+      await onSave({
+        ...(initial?.id ? { id: initial.id } : {}),
+        name: form.name.trim(),
+        date: form.date,
+        startTime,
+        durationMinutes: parseInt(form.durationMinutes, 10) || null,
+        itemTypes: form.itemTypes,
+        platform: form.platform,
+        notes: form.notes,
+        ...(isEdit ? {} : { status: 'ongoing' }),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -181,10 +190,10 @@ export function SaleFormModal({ initial, onSave, onClose, isBae }) {
           </button>
           <button
             onClick={handleSave}
-            disabled={!form.name.trim()}
+            disabled={!ready || saving}
             className="px-5 py-2.5 text-sm font-medium bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:bg-gray-300 text-white rounded-lg"
           >
-            {isEdit ? 'Save' : 'Create'}
+            {saving ? 'Saving…' : isEdit ? 'Save' : 'Create'}
           </button>
         </div>
       </div>
