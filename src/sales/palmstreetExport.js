@@ -8,13 +8,16 @@ import { listingNumber } from '../packing/listingNumber.js';
 // Per-item listing overrides — title, description, up to three variation
 // name/value pairs, the private-listing flag, and a shipping note — come from
 // the item's `listingDetails` JSONB, filled in on the Pre Sale tab (migration
-// 0020). Price, quantity, image URL and SKU read from their own columns. The
-// column order below matches Palmstreet's upload template exactly.
+// 0020). Price, quantity, photos / videos and SKU read from their own
+// columns. The headers below are Palmstreet's upload template to the letter,
+// odd trailing spaces included (the "sample importer" sheet, 2026-12-18).
 
-const HEADERS = [
+export const HEADERS = [
   'Title (product name, 80 character max)*',
   'Item description*',
-  'Image URL',
+  'Cover Image or Video URL',
+  'Image 2 or Video 2 URL ',
+  'Image 3 or Video 3 URL ',
   'Price*',
   'Quantity* ',
   'Variation 1 name',
@@ -95,33 +98,28 @@ const DEFAULT_IMAGE_BY_BRAND = {
   bae: 'https://app.thebae.live/bae-mystery-tile.png',
 };
 
-// The Image URL cell: every photo of the plant, cover first (For Sale tab,
-// migration 0053), then its videos (0052; several since 0055), joined by the
-// operator's chosen separator — Palmstreet's template doesn't document how
-// several media share the cell, so the separator is a setting
-// (src/forsale/ForSaleView.jsx, per device).
-export const MEDIA_SEPARATORS = {
-  comma: { label: 'Comma', sep: ',' },
-  semicolon: { label: 'Semicolon', sep: ';' },
-  newline: { label: 'New line', sep: '\n' },
-  space: { label: 'Space', sep: ' ' },
-};
-export function mediaCell(item, separator = 'comma') {
+// The template's three picture columns (Palmstreet's new template,
+// 2026-12-18; before it there was one "Image URL" cell): the cover photo
+// first, then more photos — with the last column kept for the plant's video
+// when it has one. Fewer photos leave room for more videos. Past three,
+// the rest stay in the app.
+const MEDIA_COLUMNS = 3;
+export function mediaCells(item) {
   const photos = photosOf(item);
   if (!photos.length && DEFAULT_IMAGE_BY_BRAND[item.brandId]) photos.push(DEFAULT_IMAGE_BY_BRAND[item.brandId]);
-  const sep = (MEDIA_SEPARATORS[separator] || MEDIA_SEPARATORS.comma).sep;
-  return [...photos, ...videosOf(item)].filter(Boolean).join(sep);
+  const videos = videosOf(item);
+  const shots = photos.slice(0, MEDIA_COLUMNS - (videos.length ? 1 : 0));
+  const cells = [...shots, ...videos].slice(0, MEDIA_COLUMNS);
+  return Array.from({ length: MEDIA_COLUMNS }, (_, k) => cells[k] || '');
 }
 
-// One 14-column row in the template's exact order. `title` overrides the
-// lineup-number title (the For Sale pool titles by plant code instead).
-// All photos + the video go in only when a `separator` is given (the For
-// Sale tab's exports); every other export keeps the single cover URL.
-function baseRow(item, price, { separator = null, title } = {}) {
+// One row in the template's exact order. `title` overrides the lineup-number
+// title (the For Sale pool titles by plant code instead).
+function baseRow(item, price, { title } = {}) {
   return [
     title ?? buildTitle(item),
     buildDescription(item),
-    separator ? mediaCell(item, separator) : (item.imageUrl || DEFAULT_IMAGE_BY_BRAND[item.brandId] || ''),
+    ...mediaCells(item),
     price,
     parseInt(item.quantity) || 1,
     ...variationCells(item),
@@ -148,7 +146,7 @@ function download(csv, filename) {
   URL.revokeObjectURL(url);
 }
 
-export function exportPalmstreetCsv(sale, items, { separator = null } = {}) {
+export function exportPalmstreetCsv(sale, items) {
   const saleItems = items
     .filter(i => i.saleId === sale.id && i.lotKind !== 'giveaway')
     .sort((a, b) => {
@@ -161,7 +159,7 @@ export function exportPalmstreetCsv(sale, items, { separator = null } = {}) {
     return { ok: false, reason: 'No sale lots in this event yet.' };
   }
 
-  const rows = saleItems.map(item => baseRow(item, parseFloat(item.listingPrice) || 0, { separator }));
+  const rows = saleItems.map(item => baseRow(item, parseFloat(item.listingPrice) || 0));
   const safeName = (sale.name || 'sale').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
   download(toCsv(rows), `palmstreet-${safeName}-${sale.date || 'event'}.csv`);
   return { ok: true, count: saleItems.length };
@@ -233,19 +231,19 @@ export function buildPoolTitle(item) {
 }
 
 // The Palmstreet pool (For Sale tab): every plant in it as one CSV, its
-// photos + video in the Image URL cell. A plant without a price goes out at
+// photos + video in the picture columns. A plant without a price goes out at
 // $0 (2026-11-21, operator: "if no price, then export with $0") — counted in
 // `unpriced` so the toast says how many.
 const poolPrice = (item) => {
   const v = parseFloat(item.listingPrice);
   return Number.isFinite(v) && v > 0 ? v : 0;
 };
-export function exportPoolToPalmstreet(items, { separator = 'comma' } = {}) {
+export function exportPoolToPalmstreet(items) {
   if (items.length === 0) return { ok: false, reason: 'The Palmstreet pool is empty.' };
   const unpriced = items.filter(i => !poolPrice(i)).length;
   const rows = [...items]
     .sort((a, b) => String(a.saleCode || '').localeCompare(String(b.saleCode || ''), undefined, { numeric: true }))
-    .map(item => baseRow(item, poolPrice(item), { separator, title: buildPoolTitle(item) }));
+    .map(item => baseRow(item, poolPrice(item), { title: buildPoolTitle(item) }));
   const stamp = new Date().toISOString().slice(0, 10);
   download(toCsv(rows), `palmstreet-pool-${stamp}.csv`);
   return { ok: true, count: rows.length, unpriced, withVideo: items.filter(i => videosOf(i).length).length };
@@ -258,7 +256,7 @@ export function exportPoolToPalmstreet(items, { separator = 'comma' } = {}) {
 // same number the packer is shown (packing/listingNumber.js). A giveaway
 // isn't listed for sale, so it's left out (as in an event's CSV).
 // event: the event they're all in, if they are — it names the file.
-export function exportSelectedToPalmstreet(items, { separator = 'comma', openSaleIds = new Set(), event = null } = {}) {
+export function exportSelectedToPalmstreet(items, { openSaleIds = new Set(), event = null } = {}) {
   const list = items.filter((i) => i.lotKind !== 'giveaway');
   const giveaways = items.length - list.length;
   if (!list.length) return { ok: false, reason: giveaways ? 'Nothing to export — giveaways aren\'t listed for sale' : 'Select some plants first' };
@@ -266,7 +264,7 @@ export function exportSelectedToPalmstreet(items, { separator = 'comma', openSal
   const rows = [...list]
     .sort((a, b) => (lotOf(a) ?? 1e9) - (lotOf(b) ?? 1e9)
       || String(a.saleCode || '').localeCompare(String(b.saleCode || ''), undefined, { numeric: true }))
-    .map((item) => baseRow(item, poolPrice(item), { separator, title: lotOf(item) ? buildTitle(item) : buildPoolTitle(item) }));
+    .map((item) => baseRow(item, poolPrice(item), { title: lotOf(item) ? buildTitle(item) : buildPoolTitle(item) }));
   const slug = String(event?.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   download(toCsv(rows), `palmstreet-${slug || 'selected'}-${event?.date || ymd(new Date())}.csv`);
   return { ok: true, count: rows.length, unpriced: list.filter((i) => !poolPrice(i)).length, giveaways };
