@@ -16,7 +16,7 @@ import { MediaWalkthrough } from './MediaWalkthrough.jsx';
 import { useMediaUploads } from './useMediaUploads.js';
 import { confirmation } from './confirm.js';
 import { IN_POOL, ON_WEBSITE, isForSale, poolItems, onWebsite, openSaleIdSet, pauseSaleIdSet, openEvents, readiness, photosOf, videosOf, shopifyBadge } from './pools.js';
-import { exportPoolToPalmstreet, exportPalmstreetCsv, MEDIA_SEPARATORS } from '../sales/palmstreetExport.js';
+import { exportPoolToPalmstreet, exportSelectedToPalmstreet, exportPalmstreetCsv, MEDIA_SEPARATORS } from '../sales/palmstreetExport.js';
 import { parseSeriesCode, nextSeries, seriesMax, seriesCode, codeRange, sortByCode, compareByCode } from './saleCode.js';
 
 const SYNC_EVERY_MS = 2 * 60 * 1000;
@@ -416,6 +416,15 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
     showToast(`Exported ${r.count} plants${r.unpriced ? ` · ${r.unpriced} at $0 (no price)` : ''}${held ? ` · ${held} in an upcoming event` : ''}${web ? ` · ${web} on the website left out` : ''}`);
   };
 
+  // The Palmstreet CSV of exactly the selected plants. They stay selected.
+  const exportPicked = () => {
+    const ids = new Set(picked.map((i) => (openSaleIds.has(i.saleId) ? i.saleId : null)));
+    const event = ids.size === 1 ? saleById.get([...ids][0]) || null : null;
+    const r = exportSelectedToPalmstreet(picked, { separator, openSaleIds, event });
+    if (!r.ok) { showToast(r.reason, 'error'); return; }
+    showToast(`Exported ${r.count} plant${r.count === 1 ? '' : 's'}${r.unpriced ? ` · ${r.unpriced} at $0 (no price)` : ''}${r.giveaways ? ` · ${r.giveaways} giveaway${r.giveaways === 1 ? '' : 's'} left out` : ''}`);
+  };
+
   // Codes: A1, A2 … — the brand's current letter comes from the server
   // (status.codes); once the pool is empty the next plant starts the next
   // letter (a letter that only just started stays a minute).
@@ -733,6 +742,14 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                   >
                     <Printer className="w-4 h-4" /> Tags ({picked.length})
                   </button>
+                  {tab === 'palmstreet' && (
+                    <button
+                      type="button" onClick={exportPicked}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/15 active:bg-white/25 text-sm font-semibold"
+                    >
+                      <Download className="w-4 h-4" /> Palmstreet CSV ({picked.length})
+                    </button>
+                  )}
                   {canRemove && (
                     <button
                       type="button" onClick={bulkRemove} disabled={!!moving}
