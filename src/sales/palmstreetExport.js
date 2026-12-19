@@ -1,5 +1,6 @@
 import { lotTag } from './lotBlock.js';
-import { photosOf, videosOf } from '../forsale/pools.js';
+import { photosOf, videosOf, ymd } from '../forsale/pools.js';
+import { listingNumber } from '../packing/listingNumber.js';
 // Build a Palmstreet CSV — for a single sale event, or for the entire
 // "available" inventory ready to be listed. Both modes share the same
 // header set so Palmstreet ingests them identically.
@@ -248,4 +249,25 @@ export function exportPoolToPalmstreet(items, { separator = 'comma' } = {}) {
   const stamp = new Date().toISOString().slice(0, 10);
   download(toCsv(rows), `palmstreet-pool-${stamp}.csv`);
   return { ok: true, count: rows.length, unpriced, withVideo: items.filter(i => videosOf(i).length).length };
+}
+
+// Just the plants selected on the For Sale tab (2026-12-18, operator: "has a
+// feature to export palmstreet csv from selected plants") — in an upcoming
+// event or not, unlike the pool's CSV. Titles carry the plant's code, or its
+// lineup number once it has been numbered in an event that's still on: the
+// same number the packer is shown (packing/listingNumber.js). A giveaway
+// isn't listed for sale, so it's left out (as in an event's CSV).
+// event: the event they're all in, if they are — it names the file.
+export function exportSelectedToPalmstreet(items, { separator = 'comma', openSaleIds = new Set(), event = null } = {}) {
+  const list = items.filter((i) => i.lotKind !== 'giveaway');
+  const giveaways = items.length - list.length;
+  if (!list.length) return { ok: false, reason: giveaways ? 'Nothing to export — giveaways aren\'t listed for sale' : 'Select some plants first' };
+  const lotOf = (i) => (openSaleIds.has(i.saleId) && listingNumber(i)?.kind === 'lot' ? parseInt(i.lotNumber, 10) || null : null);
+  const rows = [...list]
+    .sort((a, b) => (lotOf(a) ?? 1e9) - (lotOf(b) ?? 1e9)
+      || String(a.saleCode || '').localeCompare(String(b.saleCode || ''), undefined, { numeric: true }))
+    .map((item) => baseRow(item, poolPrice(item), { separator, title: lotOf(item) ? buildTitle(item) : buildPoolTitle(item) }));
+  const slug = String(event?.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  download(toCsv(rows), `palmstreet-${slug || 'selected'}-${event?.date || ymd(new Date())}.csv`);
+  return { ok: true, count: rows.length, unpriced: list.filter((i) => !poolPrice(i)).length, giveaways };
 }
