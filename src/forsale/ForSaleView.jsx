@@ -16,7 +16,7 @@ import { MediaWalkthrough } from './MediaWalkthrough.jsx';
 import { useMediaUploads } from './useMediaUploads.js';
 import { confirmation } from './confirm.js';
 import { IN_POOL, ON_WEBSITE, isForSale, poolItems, onWebsite, openSaleIdSet, pauseSaleIdSet, openEvents, readiness, photosOf, videosOf, shopifyBadge } from './pools.js';
-import { exportPoolToPalmstreet, exportSelectedToPalmstreet, exportPalmstreetCsv, MEDIA_SEPARATORS } from '../sales/palmstreetExport.js';
+import { exportPoolToPalmstreet, exportSelectedToPalmstreet, exportPalmstreetCsv } from '../sales/palmstreetExport.js';
 import { parseSeriesCode, nextSeries, seriesMax, seriesCode, codeRange, sortByCode, compareByCode } from './saleCode.js';
 
 const SYNC_EVERY_MS = 2 * 60 * 1000;
@@ -74,7 +74,6 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const [editing, setEditing] = useState(false);     // bulk Edit open
   const [bulkKey, setBulkKey] = useState(null);       // the event being saved there ('none' = No event)
   const [eventFilter, setEventFilter] = useState('');  // '' any · 'none' · a sale id
-  const [separator, setSeparator] = useStored('forsale.mediaSep', 'comma', Object.keys(MEDIA_SEPARATORS));
   const [status, setStatus] = useState(null);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('all');
@@ -289,7 +288,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   };
 
   const onExportEvent = (sale) => {
-    const r = exportPalmstreetCsv(sale, items, { separator });
+    const r = exportPalmstreetCsv(sale, items);
     showToast(r.ok ? `Exported ${r.count} lots` : r.reason, r.ok ? 'success' : 'error');
   };
 
@@ -406,7 +405,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
     const listable = offSite.filter((i) => !(i.saleId && openSaleIds.has(i.saleId)));
     const held = offSite.length - listable.length;
     const web = inPool.length - offSite.length;
-    const r = exportPoolToPalmstreet(listable, { separator });
+    const r = exportPoolToPalmstreet(listable);
     if (!r.ok) {
       showToast(!listable.length && (held || web)
         ? `Nothing to export — ${[held && `${held} in an upcoming sale event`, web && `${web} on the website`].filter(Boolean).join(', ')}`
@@ -420,7 +419,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const exportPicked = () => {
     const ids = new Set(picked.map((i) => (openSaleIds.has(i.saleId) ? i.saleId : null)));
     const event = ids.size === 1 ? saleById.get([...ids][0]) || null : null;
-    const r = exportSelectedToPalmstreet(picked, { separator, openSaleIds, event });
+    const r = exportSelectedToPalmstreet(picked, { openSaleIds, event });
     if (!r.ok) { showToast(r.reason, 'error'); return; }
     showToast(`Exported ${r.count} plant${r.count === 1 ? '' : 's'}${r.unpriced ? ` · ${r.unpriced} at $0 (no price)` : ''}${r.giveaways ? ` · ${r.giveaways} giveaway${r.giveaways === 1 ? '' : 's'} left out` : ''}`);
   };
@@ -608,18 +607,12 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
               </button>
             )}
             {tab === 'palmstreet' && tabItems.length > 0 && (
-              <span className="inline-flex items-stretch rounded-lg border border-gray-300 overflow-hidden">
-                <button type="button" onClick={exportPool} title="The Palmstreet CSV of the plants not on the website" className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-gray-800 active:bg-gray-100">
-                  <Download className="w-4 h-4" /> Export CSV
-                </button>
-                <select
-                  value={separator} onChange={(e) => setSeparator(e.target.value)}
-                  title="How the photo and video URLs share the Image URL cell"
-                  className="border-l border-gray-300 bg-gray-50 text-xs text-gray-700 px-1.5"
-                >
-                  {Object.entries(MEDIA_SEPARATORS).map(([k, v]) => <option key={k} value={k}>Photos{v.label === 'New line' ? '↵' : v.sep === ' ' ? '␣' : v.sep}video</option>)}
-                </select>
-              </span>
+              <button
+                type="button" onClick={exportPool} title="The Palmstreet CSV of the plants not on the website or in an upcoming event"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100"
+              >
+                <Download className="w-4 h-4" /> Export CSV
+              </button>
             )}
             {shown.length > 0 && (
               <button type="button" onClick={() => printTags(shown)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100">
