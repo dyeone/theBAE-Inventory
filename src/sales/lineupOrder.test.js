@@ -39,3 +39,23 @@ test('numbered plants stay first in number order; un-numbered follow', () => {
   assert.equal(lotNum({ lotNumber: '0' }), null);
   assert.equal(lotNum({ lotNumber: '17' }), 17);
 });
+
+test('renumber all: same order, new numbers from the start, only changed rows saved', async () => {
+  const { renumberPlan } = await import('./lineupOrder.js');
+  const rows = [{ id: 'a', lotNumber: '597' }, { id: 'b', lotNumber: '598' }, { id: 'c', lotNumber: '600' }, { id: 'd', lotNumber: null }];
+  const r = renumberPlan(rows, 401);
+  assert.deepEqual([r.first, r.last, r.clash], [401, 404, null]);
+  assert.deepEqual(r.patches, [{ id: 'a', lotNumber: '401' }, { id: 'b', lotNumber: '402' }, { id: 'c', lotNumber: '403' }, { id: 'd', lotNumber: '404' }]);
+  // Closing a gap only touches the rows that move.
+  assert.deepEqual(renumberPlan(rows, 597).patches, [{ id: 'c', lotNumber: '599' }, { id: 'd', lotNumber: '600' }]);
+});
+
+test('renumber all: refuses a bad start and any number someone else holds', async () => {
+  const { renumberPlan } = await import('./lineupOrder.js');
+  const rows = [{ id: 'a', lotNumber: '1' }, { id: 'b', lotNumber: '2' }];
+  for (const bad of ['', 0, -3, 2.5, 'abc']) assert.ok(renumberPlan(rows, bad).error);
+  assert.ok(renumberPlan([], 5).error);
+  const taken = new Map([[402, 'in Tuesday live'], [450, 'x']]);
+  assert.deepEqual(renumberPlan(rows, 401, taken).clash, { n: 402, why: 'in Tuesday live' });
+  assert.equal(renumberPlan(rows, 403, taken).clash, null);
+});

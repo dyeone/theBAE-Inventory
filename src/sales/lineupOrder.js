@@ -34,3 +34,24 @@ export function compareLineup(a, b, rank = () => -1) {
 export function stampStaged(payloads, now = Date.now()) {
   return payloads.map((p, idx) => (p.stagedAt ? p : { ...p, stagedAt: new Date(now + idx).toISOString() }));
 }
+
+// Renumber a whole lineup (2026-12-22, operator: "add the renumber all
+// button") — the one exception to "numbers never change", for a lineup whose
+// labels aren't printed and whose CSV isn't on Palmstreet yet. The order
+// stays exactly as it is; only the numbers change: `start`, start+1, … down
+// the list. `rows` are the lineup in order (compareLineup). `taken` maps a
+// number to who else holds it (a sold plant, another sale this week): the
+// new range must miss them all. Returns { patches (only rows whose number
+// changes), first, last, clash: { n, why } | null } or { error }.
+export function renumberPlan(rows, start, taken = new Map()) {
+  const s = Number(start);
+  if (!Number.isInteger(s) || s < 1) return { error: 'Enter a start number of 1 or more' };
+  if (!rows.length) return { error: 'There are no plants to number' };
+  const first = s, last = s + rows.length - 1;
+  let clash = null;
+  for (let n = first; n <= last && !clash; n++) if (taken.has(n)) clash = { n, why: taken.get(n) };
+  const patches = rows
+    .map((it, i) => ({ id: it.id, lotNumber: String(s + i) }))
+    .filter((p, i) => lotNum(rows[i]) !== s + i);
+  return { patches, first, last, clash };
+}

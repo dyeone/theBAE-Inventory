@@ -14,6 +14,8 @@ import { playScanSound, primeScanSounds } from './scanSounds.js';
 import { otherBrandScan } from './otherBrandScan.js';
 import { canGoLive } from './liveStatus.js';
 import { lotNum, compareLineup, stampStaged } from './lineupOrder.js';
+import { RenumberAllModal } from './RenumberAllModal.jsx';
+import { shownLot } from '../packing/listingNumber.js';
 
 // Pre Sale — stage individual inventory items into an upcoming sale event's
 // lineup by SKU (scan or type), fill in their Palmstreet listing details
@@ -141,6 +143,7 @@ export function PreSaleTab({
   const [lineupNext, setLineupNext] = useState(1);
   const [lineupLoaded, setLineupLoaded] = useState(false);
   const [startEdited, setStartEdited] = useState('');
+  const [renumbering, setRenumbering] = useState(false);   // Renumber all open
 
   useEffect(() => { scanRef.current?.focus(); }, [saleId]);
   // Load the brand's running index for the sale week — a new week answers with
@@ -648,6 +651,52 @@ export function PreSaleTab({
     return (startNum >= blockStart(week) && endNum <= blockEnd(week)) ||
       window.confirm(`Number ${what} ${startNum}–${endNum}? Week ${isoWeekNum(week)}'s lots are ${blockStart(week)}–${blockEnd(week)} — numbers outside that block can duplicate a held plant's label from another week, and packers pick by number.`);
   };
+  // Renumber all: who else holds a number the new range could hit.
+  // - Any sold plant not packed yet, from ANY sale or week: the packer picks
+  //   it by its number (same rule as the pack-time duplicate check,
+  //   packing/dupeLots.js — week-agnostic on purpose).
+  // - Plants in this week's other sales, still on the bench.
+  // Worked out only while the Renumber all window is open.
+  const renumberTakenNow = () => {
+    const ids = new Set(staged.map((it) => it.id));
+    const saleOf = new Map(sales.map((s) => [s.id, s]));
+    const m = new Map();
+    for (const it of items) {
+      if (ids.has(it.id) || it.deletedAt || isPlaceholder(it)) continue;
+      const sid = effSaleId(it);
+      const s = sid ? saleOf.get(sid) : null;
+      if (it.status === 'sold' && !it.packedAt) {
+        const n = shownLot(it);
+        if (n != null && !m.has(n)) m.set(n, `${it.sku} is sold with that number and waiting to ship${s ? ` (${s.name})` : ''}`);
+        continue;
+      }
+      const n = lotNum(it);
+      if (n == null || sid === saleId || LEFT_THE_BENCH.has(it.status) || it.status === 'delivered') continue;
+      if (s && saleWeek(s) === week && !m.has(n)) m.set(n, `${it.sku} has it in ${s.name}`);
+    }
+    return m;
+  };
+  const soldHereNow = () => items.filter((it) => effSaleId(it) === saleId && LEFT_THE_BENCH.has(it.status) && !isPlaceholder(it)).length;
+  const renumberAll = async (plan) => {
+    setBusy(true);
+    try {
+      await savePatches(plan.patches);
+      if (plan.last + 1 > lineupNext) {
+        setLineupNext(plan.last + 1);
+        api.bumpLineupNext?.(plan.last + 1, week).catch(() => {
+          showToast?.('Renumbered, but the weekly counter didn’t update — the next sale may suggest overlapping numbers', 'error');
+        });
+      }
+      setStartEdited('');
+      setRenumbering(false);
+      showToast?.(`Renumbered — now #${plan.first}–${plan.last}. Print the labels for these plants.`);
+    } catch (e) {
+      showToast?.(e.message || 'Could not renumber', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // "Number {start}–{end}" — give the un-numbered rows their numbers.
   const numberAll = () => { if (confirmStartJump()) numberNew(); };
   // Drag-to-reorder moves an un-numbered row among the un-numbered rows (the
@@ -1048,6 +1097,16 @@ export function PreSaleTab({
                     #{numberedMin}–{numberedMax} set{unnumbered.length ? ` · ${unnumbered.length} new` : ''}
                   </span>
                 )}
+                {numberedMax != null && (
+                  <button
+                    onClick={() => setRenumbering(true)}
+                    disabled={busy}
+                    className="px-2 py-1 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg disabled:opacity-40"
+                    title="Give the whole lineup new numbers in the order it's in now — only before its labels are printed and its CSV is on Palmstreet"
+                  >
+                    Renumber all
+                  </button>
+                )}
                 <span
                   className="text-[11px] text-gray-400"
                   title="Each week owns a fixed 200-number lot block, so held plants from another week never share a number"
@@ -1156,6 +1215,20 @@ export function PreSaleTab({
         />
       )}
 
+      {renumbering && sale && (
+        <RenumberAllModal
+          saleName={sale.name}
+          rows={staged}
+          taken={renumberTakenNow()}
+          soldHere={soldHereNow()}
+          exportedAt={sale.exportedAt}
+          block={{ from: blockStart(week), to: blockEnd(week), week: isoWeekNum(week) }}
+          defaultStart={numberedMin ?? suggestedStart}
+          busy={busy}
+          onRenumber={renumberAll}
+          onClose={() => setRenumbering(false)}
+        />
+      )}
       {/* Checked plants only when any are checked (same rule as Export CSV);
           otherwise the whole lineup, as before. Both keep lineup order. */}
       {showPhotoAssign && (
