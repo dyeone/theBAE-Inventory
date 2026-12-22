@@ -327,7 +327,50 @@ export function PreSaleTab({
     return s;
   }, [items, saleId, override]);
   const usedMax = usedNums.size ? Math.max(...usedNums) : null;
-  const suggestedStart = usedMax != null ? Math.max(usedMax + 1, lineupNext) : lineupNext;
+  // Numbers other plants hold that a new number must not repeat (both for
+  // Number and for Renumber all), number → who has it:
+  // - any sold plant not packed yet, from ANY sale or week — the packer picks
+  //   it by that number (the same rule as the pack-time duplicate check,
+  //   packing/dupeLots.js, week-agnostic on purpose);
+  // - plants in this week's other sales, still on the bench.
+  // On 2026-12-22 the Tuesday lineup was numbered #597–693 while six plants
+  // from the Dec 11 live, boxed and waiting to ship, had 604…691.
+  const heldNums = useMemo(() => {
+    const ids = new Set(staged.map((it) => it.id));
+    const saleOf = new Map(sales.map((x) => [x.id, x]));
+    const m = new Map();
+    for (const it of items) {
+      if (ids.has(it.id) || it.deletedAt || isPlaceholder(it)) continue;
+      const sid = effSaleId(it);
+      const other = sid ? saleOf.get(sid) : null;
+      if (it.status === 'sold' && !it.packedAt) {
+        const n = shownLot(it);
+        if (n != null && !m.has(n)) m.set(n, `${it.sku} is sold with that number and waiting to ship${other ? ` (${other.name})` : ''}`);
+        continue;
+      }
+      const n = lotNum(it);
+      if (n == null || sid === saleId || LEFT_THE_BENCH.has(it.status) || it.status === 'delivered') continue;
+      if (other && saleWeek(other) === week && !m.has(n)) m.set(n, `${it.sku} has it in ${other.name}`);
+    }
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, sales, staged, saleId, week, override]);
+  // The first number in [from, from+count) someone else holds, or null.
+  const clashIn = (from, count) => {
+    for (let n = from; n < from + count; n++) {
+      if (usedNums.has(n)) return { n, why: 'this sale already used it' };
+      if (heldNums.has(n)) return { n, why: heldNums.get(n) };
+    }
+    return null;
+  };
+  // Continue after this sale's highest number (or the week's running index),
+  // stepping past any range that would repeat someone else's number.
+  let suggestedStart = usedMax != null ? Math.max(usedMax + 1, lineupNext) : lineupNext;
+  for (let guard = 0; unnumbered.length && guard < 2000; guard++) {
+    const c = clashIn(suggestedStart, unnumbered.length);
+    if (!c) break;
+    suggestedStart = c.n + 1;
+  }
   const startTyped = parseInt(startEdited, 10);
   const startNum = (Number.isFinite(startTyped) && startTyped > 0) ? startTyped : suggestedStart;
   // What each un-numbered row will become, shown muted in its row so the
@@ -336,8 +379,11 @@ export function PreSaleTab({
     () => new Map(unnumbered.map((it, i) => [it.id, startNum + i])),
     [unnumbered, startNum],
   );
-  // The new range must not land on a number this sale already used.
-  const startOverlap = unnumbered.length > 0 && unnumbered.some((_, i) => usedNums.has(startNum + i));
+  // The new range must not land on a number this sale already used, or one
+  // a sold-and-waiting plant or this week's other sales hold.
+  const startClash = unnumbered.length > 0 ? clashIn(startNum, unnumbered.length) : null;
+  const startOverlap = !!startClash;
+  const clashText = startClash ? `Start # ${startNum} runs into #${startClash.n} — ${startClash.why}` : '';
   const numberOf = (it) => lotNum(it) ?? provisional.get(it.id);
 
   const eligibleToAdd = (it) => {
@@ -619,7 +665,7 @@ export function PreSaleTab({
       return false;
     }
     if (startOverlap) {
-      showToast?.(`Start # ${startNum} runs into a number this sale already used (up to ${usedMax}) — start after ${usedMax}`, 'error');
+      showToast?.(`${clashText}. Pick another Start #.`, 'error');
       return false;
     }
     const patches = unnumbered.map((it, idx) => ({ id: it.id, lotNumber: String(startNum + idx) }));
@@ -645,36 +691,12 @@ export function PreSaleTab({
   // Confirm before committing a range that leaves it. Only the NEW numbers
   // are up for confirmation; the set ones are what they are.
   const confirmStartJump = () => {
-    if (!unnumbered.length) return true;
+    // A clash is refused by numberNew straight away — don't ask first.
+    if (!unnumbered.length || startOverlap) return true;
     const endNum = startNum + unnumbered.length - 1;
     const what = unnumbered.length === 1 ? 'this plant' : `these ${unnumbered.length} plants`;
     return (startNum >= blockStart(week) && endNum <= blockEnd(week)) ||
       window.confirm(`Number ${what} ${startNum}–${endNum}? Week ${isoWeekNum(week)}'s lots are ${blockStart(week)}–${blockEnd(week)} — numbers outside that block can duplicate a held plant's label from another week, and packers pick by number.`);
-  };
-  // Renumber all: who else holds a number the new range could hit.
-  // - Any sold plant not packed yet, from ANY sale or week: the packer picks
-  //   it by its number (same rule as the pack-time duplicate check,
-  //   packing/dupeLots.js — week-agnostic on purpose).
-  // - Plants in this week's other sales, still on the bench.
-  // Worked out only while the Renumber all window is open.
-  const renumberTakenNow = () => {
-    const ids = new Set(staged.map((it) => it.id));
-    const saleOf = new Map(sales.map((s) => [s.id, s]));
-    const m = new Map();
-    for (const it of items) {
-      if (ids.has(it.id) || it.deletedAt || isPlaceholder(it)) continue;
-      const sid = effSaleId(it);
-      const s = sid ? saleOf.get(sid) : null;
-      if (it.status === 'sold' && !it.packedAt) {
-        const n = shownLot(it);
-        if (n != null && !m.has(n)) m.set(n, `${it.sku} is sold with that number and waiting to ship${s ? ` (${s.name})` : ''}`);
-        continue;
-      }
-      const n = lotNum(it);
-      if (n == null || sid === saleId || LEFT_THE_BENCH.has(it.status) || it.status === 'delivered') continue;
-      if (s && saleWeek(s) === week && !m.has(n)) m.set(n, `${it.sku} has it in ${s.name}`);
-    }
-    return m;
   };
   const soldHereNow = () => items.filter((it) => effSaleId(it) === saleId && LEFT_THE_BENCH.has(it.status) && !isPlaceholder(it)).length;
   const renumberAll = async (plan) => {
@@ -1083,7 +1105,7 @@ export function PreSaleTab({
                     : (usedMax == null && !lineupLoaded)
                       ? 'Loading the running index…'
                       : startOverlap
-                        ? `Start # ${startNum} runs into a number this sale already used (up to ${usedMax})`
+                        ? clashText
                         : `Give the ${unnumbered.length} un-numbered plant${unnumbered.length === 1 ? '' : 's'} (muted numbers) their numbers, ${startNum}…${startNum + unnumbered.length - 1} in list order — the numbered plants keep theirs`}
                 >
                   <ListOrdered className="w-3.5 h-3.5" />
@@ -1219,7 +1241,7 @@ export function PreSaleTab({
         <RenumberAllModal
           saleName={sale.name}
           rows={staged}
-          taken={renumberTakenNow()}
+          taken={heldNums}
           soldHere={soldHereNow()}
           exportedAt={sale.exportedAt}
           block={{ from: blockStart(week), to: blockEnd(week), week: isoWeekNum(week) }}
