@@ -10,12 +10,14 @@ import { listingNumber } from '../packing/listingNumber.js';
 // the item's `listingDetails` JSONB, filled in on the Pre Sale tab (migration
 // 0020). Price, quantity, photos / videos and SKU read from their own
 // columns. The headers below are Palmstreet's upload template to the letter,
-// odd trailing spaces included.
+// odd trailing spaces included (the "sample importer" sheet, 2026-12-18).
 
 export const HEADERS = [
   'Title (product name, 80 character max)*',
   'Item description*',
-  'Image URL',
+  'Cover Image or Video URL',
+  'Image 2 or Video 2 URL ',
+  'Image 3 or Video 3 URL ',
   'Price*',
   'Quantity* ',
   'Variation 1 name',
@@ -96,16 +98,25 @@ const DEFAULT_IMAGE_BY_BRAND = {
   bae: 'https://app.thebae.live/bae-mystery-tile.png',
 };
 
-// The Image URL cell: every photo of the plant, cover first, then its
-// videos, separated by commas. Palmstreet's rule (2026-12-18): "image columns
-// for photos and public .mp4 or .mov video links. Separate multiple links in
-// one cell with commas." A video of any other type is left out.
-// (Its three-column sheet was tried the same day and put back: PR #267.)
+// The template's three picture columns (Palmstreet's "sample importer"
+// sheet, 2026-12-18): the cover photo first, then more photos — with the
+// last column kept for the plant's video when it has one. Fewer photos leave
+// room for more videos. Past three, the rest stay in the app. One link per
+// cell, as the sheet shows it.
+// History: PR #267 brought this sheet in, PR #268 went back to the old single
+// "Image URL" cell (links separated by commas), and on 2026-12-22 the
+// operator sent the same sheet again: "update our export file" → PR #271.
+// Palmstreet only takes public .mp4 or .mov video links — any other video
+// type is left out.
+const MEDIA_COLUMNS = 3;
 const PALMSTREET_VIDEO = /\.(mp4|mov)(\?|$)/i;
-export function mediaCell(item) {
+export function mediaCells(item) {
   const photos = photosOf(item);
   if (!photos.length && DEFAULT_IMAGE_BY_BRAND[item.brandId]) photos.push(DEFAULT_IMAGE_BY_BRAND[item.brandId]);
-  return [...photos, ...videosOf(item).filter((u) => PALMSTREET_VIDEO.test(u))].join(',');
+  const videos = videosOf(item).filter((u) => PALMSTREET_VIDEO.test(u));
+  const shots = photos.slice(0, MEDIA_COLUMNS - (videos.length ? 1 : 0));
+  const cells = [...shots, ...videos].slice(0, MEDIA_COLUMNS);
+  return Array.from({ length: MEDIA_COLUMNS }, (_, k) => cells[k] || '');
 }
 
 // One row in the template's exact order. `title` overrides the lineup-number
@@ -114,7 +125,7 @@ function baseRow(item, price, { title } = {}) {
   return [
     title ?? buildTitle(item),
     buildDescription(item),
-    mediaCell(item),
+    ...mediaCells(item),
     price,
     parseInt(item.quantity) || 1,
     ...variationCells(item),
@@ -226,7 +237,7 @@ export function buildPoolTitle(item) {
 }
 
 // The Palmstreet pool (For Sale tab): every plant in it as one CSV, its
-// photos + videos in the Image URL cell. A plant without a price goes out at
+// photos + video in the picture columns. A plant without a price goes out at
 // $0 (2026-11-21, operator: "if no price, then export with $0") — counted in
 // `unpriced` so the toast says how many.
 const poolPrice = (item) => {
