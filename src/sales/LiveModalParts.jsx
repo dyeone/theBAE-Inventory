@@ -4,6 +4,7 @@ import {
   Smartphone, Settings, Wifi, WifiOff, Send, Gift,
 } from 'lucide-react';
 import { streamEmbedUrl } from './liveBridge.js';
+import MarketPrice from '../market/MarketPrice.jsx';
 
 // Tonal section header used by the LiveModal pane to delineate
 // queued / current / done lists.
@@ -85,6 +86,7 @@ export function CurrentItemCard(props) {
           )}
         </div>
       </div>
+      <MarketPrice variety={item.variety} name={item.name} tone="dark" />
       {sellNote && (
         <div className="mt-3 rounded-lg bg-amber-300 text-gray-900 border-l-8 border-amber-500 px-4 py-3 shadow-inner">
           <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900/80 mb-0.5">Say this</div>

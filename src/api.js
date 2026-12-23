@@ -339,6 +339,13 @@ export const api = {
   // Palmstreet follower monitor — the brand's store link (admin sets it once)
   // and the live follower count, scraped server-side from the public store
   // profile page (the browser can't fetch palmstreet.app — no CORS).
+  // Market prices (src/market/pwbMarket.js): the saved Plants Without Borders
+  // catalog → { source, fetchedAt, count, listings } | null, and the save an
+  // admin / CEO / consultant browser makes after reading their site.
+  getMarket: () => request('/settings?action=market-get').then(r => r.catalog),
+  saveMarket: (listings) =>
+    request('/settings', { method: 'POST', body: { action: 'market-save', listings } }),
+
   getPalmstreetConfig: () => request('/settings?action=palmstreet-get').then(r => r.config),
   savePalmstreetConfig: (url) =>
     request('/settings', { method: 'POST', body: { action: 'palmstreet-save', url } }).then(r => r.config),

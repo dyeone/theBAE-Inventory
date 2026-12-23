@@ -3,6 +3,7 @@ import { Plus, Loader2, Upload } from 'lucide-react';
 import { api } from '../api.js';
 import { PurchaseOrderCard } from './PurchaseOrderCard.jsx';
 import { ImportOrderModal } from './ImportOrderModal.jsx';
+import { MarketStatus } from '../market/MarketPrice.jsx';
 
 const FILTERS = [
   { id: 'draft',    label: 'Draft' },
@@ -118,6 +119,8 @@ export function OrdersPane({ varieties, species, isAdmin, showToast, setConfirmD
           <Plus className="w-4 h-4" /> New PO
         </button>
       </div>
+
+      <MarketStatus showToast={showToast} className="px-1" />
 
       {importOpen && (
         <ImportOrderModal

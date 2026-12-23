@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Trash2, Loader2, Check } from 'lucide-react';
 import { api } from '../api.js';
+import MarketPrice from '../market/MarketPrice.jsx';
 
 // One line in an expanded PO. Editing rules:
 //   - poStatus = draft    → quantityOrdered + unitWholesalePrice editable; remove allowed
@@ -360,6 +361,14 @@ export function PurchaseOrderLineRow({ line, species, varieties = [], receivedIt
                   className="w-20 px-2 py-1 text-xs border border-emerald-300 bg-emerald-50/40 rounded"
                 />
               </label>
+            )}
+            {hasListPrice && (
+              <MarketPrice
+                variety={(varieties || []).find(v => v.id === species.varietyId)?.name}
+                name={species.epithet}
+                tone="inline"
+                showMiss
+              />
             )}
             <label className="flex items-center gap-1 text-gray-500 flex-1 min-w-[220px]" title="Sell note — what the streamer should say about this species. Shown on every scan.">
               Sell note
