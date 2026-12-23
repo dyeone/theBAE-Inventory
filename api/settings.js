@@ -1,6 +1,10 @@
 import { supabase, requireAdmin, requireBrand, brandIdFromReq, newId, rolesOf } from './_lib/supabase.js';
 import { wrap, methodNotAllowed } from './_lib/respond.js';
 import { cleanMarketListings } from './_lib/marketListings.js';
+import {
+  LIVE_SESSION_NS, LIVE_SESSION_BRANDS, LIVE_SESSION_IDLE_MS, LIVE_SESSION_MAX_PER_SAVE,
+  mergeScans, isOpenSession, lastActivityMs, cleanSessionStart, sessionMinutes,
+} from './_lib/liveSession.js';
 
 // Single-row JSON blob per settings id. Currently used only for
 // id='shipping' (ship-from address + ShipStation defaults), but the
@@ -398,14 +402,39 @@ export async function sweepLiveShows(brandId, { force = false } = {}) {
   if (error) { const e = new Error(error.message); e.status = 500; throw e; }
   if (!ongoing || ongoing.length === 0) return { closed: [] };
   const { data: rows, error: aErr } = await supabase
-    .from('app_settings').select('id, data').in('id', ongoing.map(sl => LIVE_ARCHIVE_NS + sl.id));
+    .from('app_settings').select('id, data')
+    .in('id', [...ongoing.map(sl => LIVE_ARCHIVE_NS + sl.id), ...ongoing.map(sl => LIVE_SESSION_NS + sl.id)]);
   if (aErr) { const e = new Error(aErr.message); e.status = 500; throw e; }
-  const closed = [];
+  const sessions = new Map();   // saleId → scan-screen session
+  const archives = new Map();   // saleId → widget archive
   for (const r of rows || []) {
     const d = r.data && typeof r.data === 'object' ? r.data : null;
+    if (!d) continue;
+    if (r.id.startsWith(LIVE_SESSION_NS)) sessions.set(r.id.slice(LIVE_SESSION_NS.length), d);
+    else archives.set(r.id.slice(LIVE_ARCHIVE_NS.length), d);
+  }
+  const closed = [];
+  // A live started from the scan screen with no scan for LIVE_SESSION_IDLE_MS
+  // is over: it ends where it stopped — unless the dashboard widget still
+  // sees that live on air.
+  for (const [saleId, d] of sessions) {
+    if (d.endedAt || d.brandId !== brandId) continue;
+    if (now - lastActivityMs(d) < LIVE_SESSION_IDLE_MS) continue;
+    const arch = archives.get(saleId);
+    if (arch?.lastSeenAt && !arch.endedAt && now - new Date(arch.lastSeenAt).getTime() < LIVE_END_GRACE_MS) continue;
+    await endLiveSession(saleId, d, brandId, {
+      endedAt: new Date(lastActivityMs(d) || now).toISOString(), endedBy: null, closedBy: 'auto',
+    }, null);
+    closed.push(saleId);
+  }
+  for (const [saleId, d] of archives) {
+    if (closed.includes(saleId)) continue;
     if (!d?.autoCreated || !d.lastSeenAt) continue;
     if (now - new Date(d.lastSeenAt).getTime() < LIVE_END_GRACE_MS) continue;
-    const saleId = r.id.slice(LIVE_ARCHIVE_NS.length);
+    // The widget went quiet but the scan screen is still listing into this
+    // event (the dashboard tab was closed mid-live): it isn't over.
+    if (isOpenSession(sessions.get(saleId), now)) continue;
+    const r = { id: LIVE_ARCHIVE_NS + saleId };
     const { error: uErr } = await supabase
       .from('sales').update({ status: 'closed' }).eq('id', saleId).eq('brandId', brandId).eq('status', 'ongoing');
     if (uErr) { const e = new Error(uErr.message); e.status = 500; throw e; }
@@ -413,6 +442,39 @@ export async function sweepLiveShows(brandId, { force = false } = {}) {
     closed.push(saleId);
   }
   return { closed };
+}
+
+// End a live started from the scan screen: stamp the session and close its
+// sale event (only if still ongoing — a hand-closed or packing event keeps its
+// status). The calendar block gets the real length.
+async function endLiveSession(saleId, session, brandId, { endedAt, endedBy, closedBy }, user) {
+  const next = { ...session, endedAt, endedBy: endedBy || null, closedBy };
+  await writeSetting(LIVE_SESSION_NS + saleId, next, user);
+  const minutes = sessionMinutes(session, endedAt);
+  const { error } = await supabase
+    .from('sales')
+    .update({ status: 'closed', closedAt: new Date().toISOString(), ...(minutes ? { durationMinutes: minutes } : {}) })
+    .eq('id', saleId).eq('brandId', brandId).eq('status', 'ongoing');
+  if (error) { const e = new Error(error.message); e.status = 500; throw e; }
+  return next;
+}
+
+// What became of the plants a scan-screen live listed: their status now, and
+// what they sold for (Validate Sales fills these in from the orders file). No
+// cost fields — consultants read this report too.
+async function liveSessionItems(session, brandId) {
+  const ids = Array.from(new Set((session?.scans || []).map(s => s?.itemId).filter(Boolean)));
+  const out = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await supabase
+      .from('inventory_items')
+      .select('id, sku, name, status, "salePrice", "soldAt", "buyerUsername", "deletedAt"')
+      .eq('brandId', brandId)
+      .in('id', ids.slice(i, i + 200));
+    if (error) { const e = new Error(error.message); e.status = 500; throw e; }
+    out.push(...(data || []));
+  }
+  return out;
 }
 
 // Palmstreet's own on-air timer in the dashboard text ("LIVE · 1h 04m 43s"),
@@ -503,7 +565,7 @@ async function recoverLiveShow(show, updatedAt, brandId) {
   return mergeLiveShow(show, archRow?.data, updatedAt ? new Date(updatedAt).getTime() : Date.now());
 }
 
-async function handleLiveShow(action, req, res, user, brandId) {
+export async function handleLiveShow(action, req, res, user, brandId) {
   const id = LIVE_SHOW_NS + brandId;
   switch (action) {
     case 'live-show-get': {
@@ -608,14 +670,158 @@ async function handleLiveShow(action, req, res, user, brandId) {
       }
       return res.status(200).json({ ok: true, saleId: linked?.saleId || null, saleCreated: !!linked?.created });
     }
+    case 'live-show-session-start': {
+      // "Start Live Mode" on the scan screen. Every live gets its own sale
+      // event: { mode: 'auto' } creates one — unless a live from this screen
+      // is still open (then the operator picks continue / new: needsChoice),
+      // or the dashboard widget is already recording a live into an event it
+      // created (record into that one). { mode: 'continue', saleId } picks the
+      // open live back up; { mode: 'new' } ends any open one and starts fresh.
+      if (req.method !== 'POST') return methodNotAllowed(res, ['POST']);
+      if (!LIVE_SESSION_BRANDS.has(brandId)) {
+        const e = new Error('Live events from the scan screen are not turned on for this brand'); e.status = 400; throw e;
+      }
+      const mode = ['auto', 'continue', 'new'].includes(req.body?.mode) ? req.body.mode : 'auto';
+      const now = Date.now();
+      const nowIso = new Date(now).toISOString();
+      const { data: ongoing, error } = await supabase
+        .from('sales')
+        .select('id, name, date, platform, status, "startTime", "durationMinutes", "createdAt"')
+        .eq('brandId', brandId)
+        .eq('status', 'ongoing')
+        .order('createdAt', { ascending: false })
+        .limit(30);
+      if (error) { const e = new Error(error.message); e.status = 500; throw e; }
+      const sales = ongoing || [];
+      const sessions = new Map();
+      const archives = new Map();
+      if (sales.length) {
+        const { data: rows, error: rErr } = await supabase
+          .from('app_settings').select('id, data')
+          .in('id', [...sales.map(sl => LIVE_SESSION_NS + sl.id), ...sales.map(sl => LIVE_ARCHIVE_NS + sl.id)]);
+        if (rErr) { const e = new Error(rErr.message); e.status = 500; throw e; }
+        for (const r of rows || []) {
+          const d = r.data && typeof r.data === 'object' ? r.data : null;
+          if (!d) continue;
+          if (r.id.startsWith(LIVE_SESSION_NS)) { if (d.brandId === brandId) sessions.set(r.id.slice(LIVE_SESSION_NS.length), d); }
+          else archives.set(r.id.slice(LIVE_ARCHIVE_NS.length), d);
+        }
+      }
+      const unfinished = sales.filter(sl => sessions.get(sl.id) && !sessions.get(sl.id).endedAt);
+      const open = unfinished.filter(sl => isOpenSession(sessions.get(sl.id), now));
+
+      if (mode === 'continue') {
+        const saleId = String(req.body?.saleId || '');
+        const sale = open.find(sl => sl.id === saleId);
+        if (!sale) { const e = new Error('That live is already over — start a new one.'); e.status = 409; throw e; }
+        const session = { ...sessions.get(saleId), lastActivityAt: nowIso };
+        await writeSetting(LIVE_SESSION_NS + saleId, session, user);
+        return res.status(200).json({ sale, session, continued: true });
+      }
+      if (mode === 'auto' && open.length) {
+        const sale = open[0];   // newest
+        const d = sessions.get(sale.id);
+        return res.status(200).json({
+          needsChoice: true,
+          open: {
+            sale, startedAt: d.startedAt || null, lastActivityAt: d.lastActivityAt || null,
+            scans: (d.scans || []).length,
+            plants: new Set((d.scans || []).map(x => x?.itemId || x?.sku)).size,   // a re-listed plant counts once
+          },
+        });
+      }
+      // Starting fresh: any live from this screen that never got "End live"
+      // ends where it stopped.
+      for (const sl of unfinished) {
+        const d = sessions.get(sl.id);
+        await endLiveSession(sl.id, d, brandId, {
+          endedAt: new Date(lastActivityMs(d) || now).toISOString(),
+          endedBy: user.displayName || user.id,
+          closedBy: 'replaced',
+        }, user);
+      }
+      const fresh = (saleId) => ({
+        saleId, brandId, startedAt: nowIso, startedBy: user.displayName || user.id,
+        lastActivityAt: nowIso, endedAt: null, endedBy: null, closedBy: null, scans: [],
+      });
+      // The dashboard widget beat us to it: it is recording this live right
+      // now into an event it created. One live, one event.
+      if (mode === 'auto') {
+        const rec = sales.find(sl => {
+          const a = archives.get(sl.id);
+          return !sessions.has(sl.id) && a?.lastSeenAt && !a.endedAt
+            && now - new Date(a.lastSeenAt).getTime() < LIVE_END_GRACE_MS;
+        });
+        if (rec) {
+          const session = fresh(rec.id);
+          await writeSetting(LIVE_SESSION_NS + rec.id, session, user);
+          return res.status(200).json({ sale: rec, session, attached: true });
+        }
+      }
+      const start = cleanSessionStart(req.body, new Date(now));
+      const sale = {
+        id: newId(),
+        brandId,
+        name: start.name,
+        date: start.date,
+        startTime: start.startTime,
+        durationMinutes: null,
+        platform: 'Palmstreet',
+        itemTypes: 'both',
+        status: 'ongoing',
+        notes: 'Created by Start Live Mode — every plant scanned during the live is recorded for its report',
+        createdAt: nowIso,
+        createdBy: user.displayName || user.id,
+      };
+      const { error: insErr } = await supabase.from('sales').insert(sale);
+      if (insErr) { const e = new Error(insErr.message); e.status = 500; throw e; }
+      const session = fresh(sale.id);
+      await writeSetting(LIVE_SESSION_NS + sale.id, session, user);
+      return res.status(200).json({ sale, session, created: true });
+    }
+    case 'live-show-session-save':
+    case 'live-show-session-end': {
+      // Record the scan screen's listings into its live ({ saleId, scans }:
+      // new scans and state changes, merged by scan id). "End live" also
+      // stamps the end and closes the sale event; ending twice is harmless.
+      if (req.method !== 'POST') return methodNotAllowed(res, ['POST']);
+      const saleId = String(req.body?.saleId || '');
+      if (!saleId) { const e = new Error('saleId required'); e.status = 400; throw e; }
+      const scans = Array.isArray(req.body?.scans) ? req.body.scans : [];
+      if (scans.length > LIVE_SESSION_MAX_PER_SAVE) {
+        const e = new Error(`At most ${LIVE_SESSION_MAX_PER_SAVE} scans per save`); e.status = 400; throw e;
+      }
+      const row = await readSetting(LIVE_SESSION_NS + saleId);
+      const prev = row?.data && typeof row.data === 'object' ? row.data : null;
+      if (!prev || prev.brandId !== brandId) { const e = new Error('No live event to record into'); e.status = 404; throw e; }
+      const nowIso = new Date().toISOString();
+      const merged = {
+        ...prev,
+        scans: mergeScans(prev.scans, scans),
+        // An ended live still takes late listing results, but stays ended.
+        lastActivityAt: prev.endedAt ? prev.lastActivityAt : nowIso,
+      };
+      if (action === 'live-show-session-end' && !prev.endedAt) {
+        const session = await endLiveSession(saleId, merged, brandId, {
+          endedAt: nowIso, endedBy: user.displayName || user.id, closedBy: 'user',
+        }, user);
+        return res.status(200).json({ ok: true, session });
+      }
+      await writeSetting(LIVE_SESSION_NS + saleId, merged, user);
+      return res.status(200).json({ ok: true, count: merged.scans.length, ended: !!merged.endedAt, session: action === 'live-show-session-end' ? merged : undefined });
+    }
     case 'live-show-report': {
-      // The archived show for one sale event (+ series) — the post-live report.
+      // The post-live report for one sale event: the show the dashboard widget
+      // archived into it (+ series), and/or the live started from the scan
+      // screen (every plant listed) with what those plants sold for.
       if (req.method !== 'GET') return methodNotAllowed(res, ['GET']);
       const saleId = String(req.query?.saleId || '');
       if (!saleId) { const e = new Error('saleId required'); e.status = 400; throw e; }
-      const row = await readSetting(LIVE_ARCHIVE_NS + saleId);
+      const [row, sRow] = await Promise.all([readSetting(LIVE_ARCHIVE_NS + saleId), readSetting(LIVE_SESSION_NS + saleId)]);
       const live = row?.updatedAt ? (Date.now() - new Date(row.updatedAt).getTime()) < 60_000 : false;
-      return res.status(200).json({ report: row?.data || null, updatedAt: row?.updatedAt || null, live });
+      const session = sRow?.data && typeof sRow.data === 'object' && sRow.data.brandId === brandId ? sRow.data : null;
+      const items = session ? await liveSessionItems(session, brandId) : [];
+      return res.status(200).json({ report: row?.data || null, updatedAt: row?.updatedAt || null, live, session, items });
     }
     case 'live-show-sweep': {
       // Close auto-created sale events whose live went quiet (see sweepLiveShows).
@@ -626,16 +832,24 @@ async function handleLiveShow(action, req, res, user, brandId) {
       // Which of the brand's sale events have a recorded live.
       if (req.method !== 'GET') return methodNotAllowed(res, ['GET']);
       try { await sweepLiveShows(brandId); } catch (e) { console.error('[live-show] sweep failed:', e?.message || e); }
-      const { data, error } = await supabase
-        .from('app_settings').select('id').like('id', `${LIVE_ARCHIVE_NS}%`);
+      const [arch, sess] = await Promise.all([
+        supabase.from('app_settings').select('id').like('id', `${LIVE_ARCHIVE_NS}%`),
+        supabase.from('app_settings').select('id').like('id', `${LIVE_SESSION_NS}%`),
+      ]);
+      const error = arch.error || sess.error;
       if (error) { const e = new Error(error.message); e.status = 500; throw e; }
-      const ids = (data || []).map(r => r.id.slice(LIVE_ARCHIVE_NS.length));
-      let owned = new Set();
-      if (ids.length) {
+      const ids = Array.from(new Set([
+        ...(arch.data || []).map(r => r.id.slice(LIVE_ARCHIVE_NS.length)),
+        ...(sess.data || []).map(r => r.id.slice(LIVE_SESSION_NS.length)),
+      ]));
+      // Both brands' rows share the namespace: keep this brand's (in chunks —
+      // a year of lives outgrows one IN list).
+      const owned = new Set();
+      for (let i = 0; i < ids.length; i += 200) {
         const { data: sales, error: sErr } = await supabase
-          .from('sales').select('id').eq('brandId', brandId).in('id', ids.slice(0, 500));
+          .from('sales').select('id').eq('brandId', brandId).in('id', ids.slice(i, i + 200));
         if (sErr) { const e = new Error(sErr.message); e.status = 500; throw e; }
-        owned = new Set((sales || []).map(x => x.id));
+        for (const x of sales || []) owned.add(x.id);
       }
       return res.status(200).json({ saleIds: ids.filter(x => owned.has(x)) });
     }
