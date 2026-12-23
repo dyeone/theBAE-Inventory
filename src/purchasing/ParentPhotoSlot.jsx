@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { X, Loader2, ImagePlus } from 'lucide-react';
 import { api } from '../api.js';
 import { ImageDropZone } from './ImageDropZone.jsx';
+import { photoForUpload } from '../forsale/media.js';
 
 // Single-photo slot for a mother or father plant on an Anthurium
 // catalog entry. Uploading replaces any existing photo of the same
@@ -50,12 +51,9 @@ export function ParentPhotoSlot({
     if (!speciesId) return;
     setBusy(true);
     try {
-      const fileBase64 = await fileToBase64(file);
       await api.uploadSpeciesPhoto({
         speciesId,
-        fileBase64,
-        contentType: file.type || 'image/jpeg',
-        filename: file.name,
+        ...(await photoForUpload(file)),
         kind,
       });
       onChanged?.();
@@ -128,15 +126,3 @@ export function ParentPhotoSlot({
   );
 }
 
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload  = () => {
-      const r = String(reader.result || '');
-      const comma = r.indexOf(',');
-      resolve(comma >= 0 ? r.slice(comma + 1) : r);
-    };
-    reader.readAsDataURL(file);
-  });
-}

@@ -16,6 +16,7 @@ import { canGoLive } from './liveStatus.js';
 import { lotNum, compareLineup, stampStaged } from './lineupOrder.js';
 import { RenumberAllModal } from './RenumberAllModal.jsx';
 import { shownLot } from '../packing/listingNumber.js';
+import { photoForUpload } from '../forsale/media.js';
 
 // Pre Sale — stage individual inventory items into an upcoming sale event's
 // lineup by SKU (scan or type), fill in their Palmstreet listing details
@@ -33,18 +34,6 @@ const BROWSE_CAP = 200;
 // entry, so a whole live can be loaded by scanning straight through.
 const QUICK_ADD_PRICE = 300;
 
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload = () => {
-      const r = String(reader.result || '');
-      const comma = r.indexOf(',');
-      resolve(comma >= 0 ? r.slice(comma + 1) : r);
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 function saleSortKey(s) {
   const t = s.startTime ? Date.parse(s.startTime) : (s.date ? Date.parse(s.date) : NaN);
@@ -1336,13 +1325,7 @@ function PreSaleRow({ item, number, numbered, busy, showToast, sellerName, selec
     if (!file?.type?.startsWith('image/')) return;
     setUploading(true);
     try {
-      const fileBase64 = await fileToBase64(file);
-      const res = await api.uploadItemPhoto({
-        itemId: item.id,
-        fileBase64,
-        contentType: file.type || 'image/jpeg',
-        filename: file.name,
-      });
+      const res = await api.uploadItemPhoto({ itemId: item.id, ...(await photoForUpload(file)) });
       // Server auto-points the item's CSV Image URL at its primary photo.
       if (res && 'itemImageUrl' in res) setField('imageUrl', res.itemImageUrl || '');
       await loadPhotos();

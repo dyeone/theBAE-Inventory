@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { PhotoGallery } from './PhotoGallery.jsx';
 import { ParentPhotoSlot } from './ParentPhotoSlot.jsx';
 import { NameAutocomplete } from './NameAutocomplete.jsx';
+import { photoForUpload } from '../forsale/media.js';
 
 // Edit (or create) a catalog plant. Photo support spans both modes:
 //   - edit mode:   PhotoGallery + parent slots upload directly via the API
@@ -336,28 +337,9 @@ export function PlantDetailModal({ initial, varieties, existingSpecies, onClose,
 }
 
 async function uploadStaged(speciesId, file, kind) {
-  const fileBase64 = await fileToBase64(file);
-  await api.uploadSpeciesPhoto({
-    speciesId,
-    fileBase64,
-    contentType: file.type || 'image/jpeg',
-    filename: file.name,
-    kind,
-  });
+  await api.uploadSpeciesPhoto({ speciesId, ...(await photoForUpload(file)), kind });
 }
 
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload  = () => {
-      const r = String(reader.result || '');
-      const comma = r.indexOf(',');
-      resolve(comma >= 0 ? r.slice(comma + 1) : r);
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 function Field({ label, children }) {
   return (
