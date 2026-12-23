@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Star, X, Loader2 } from 'lucide-react';
 import { api } from '../api.js';
 import { ImageDropZone } from './ImageDropZone.jsx';
+import { photoForUpload } from '../forsale/media.js';
 
 // Photo CRUD widget for the catalog gallery (kind='gallery' photos).
 // Caller passes the parent species (so we can show + edit
@@ -64,12 +65,9 @@ export function PhotoGallery({
     if (!speciesId) return;
     setBusy(true);
     try {
-      const b64 = await fileToBase64(file);
       const { photo, signedUrl } = await api.uploadSpeciesPhoto({
         speciesId,
-        fileBase64: b64,
-        contentType: file.type || 'image/jpeg',
-        filename: file.name,
+        ...(await photoForUpload(file)),
         kind: 'gallery',
       });
       if (signedUrl) setUrls(u => ({ ...u, [photo.id]: signedUrl }));
@@ -182,15 +180,3 @@ export function PhotoGallery({
   );
 }
 
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload  = () => {
-      const r = String(reader.result || '');
-      const comma = r.indexOf(',');
-      resolve(comma >= 0 ? r.slice(comma + 1) : r);
-    };
-    reader.readAsDataURL(file);
-  });
-}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Images, ArrowDownUp, Upload, X, ImagePlus, Loader2, AlertTriangle } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
 import { api } from '../api.js';
+import { photoForUpload } from '../forsale/media.js';
 
 // Bulk-assign a batch of photos to the staged listings in the fixed lineup
 // order. Each photo maps to one listing by position: photo #k → k-th plant of
@@ -17,18 +18,6 @@ import { api } from '../api.js';
 // should show the fresh shot, not whatever was uploaded before (older photos
 // shift down and stay in the plant's gallery).
 
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload = () => {
-      const r = String(reader.result || '');
-      const comma = r.indexOf(',');
-      resolve(comma >= 0 ? r.slice(comma + 1) : r);
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 let PHOTO_SEQ = 0;
 
@@ -81,26 +70,22 @@ export function BulkPhotoAssignModal({ sale, orderedItems = [], totalCount = nul
     if (!pairs.length) return;
     setUploading(true);
     setProgress(0);
-    let done = 0, failed = 0;
+    let done = 0, failed = 0, firstError = '';
     for (const { it, photo } of pairs) {
       try {
-        const fileBase64 = await fileToBase64(photo.file);
-        await api.uploadItemPhoto({
-          itemId: it.id,
-          fileBase64,
-          contentType: photo.file.type || 'image/jpeg',
-          filename: photo.file.name,
-          primary: true,
-        });
-      } catch {
+        // Shrunk first — phone originals are over the upload limit.
+        const body = await photoForUpload(photo.file);
+        await api.uploadItemPhoto({ itemId: it.id, ...body, primary: true });
+      } catch (e) {
         failed += 1;
+        if (!firstError) firstError = e?.message || '';
       }
       done += 1;
       setProgress(done);
     }
     setUploading(false);
     try { await onUploaded?.(); } catch { /* refresh best-effort */ }
-    if (failed) showToast?.(`Uploaded ${pairs.length - failed}/${pairs.length} photos · ${failed} failed`, 'error');
+    if (failed) showToast?.(`Uploaded ${pairs.length - failed}/${pairs.length} photos · ${failed} failed${firstError ? ` — ${firstError}` : ''}`, 'error');
     else showToast?.(`Uploaded ${pairs.length} photo${pairs.length === 1 ? '' : 's'}`);
     onClose();
   };

@@ -47,6 +47,32 @@ export async function shrinkPhoto(file, maxPx = PHOTO_MAX_PX) {
   return { fileBase64, contentType: 'image/jpeg', filename: `${base}.jpg`, bytes: blob.size };
 }
 
+// Every photo that goes up through the API body (Pre Sale, purchasing,
+// species photos) comes through here, so none can hit the 4.5 MB limit
+// again: Pre Sale's "Assign photos" sent phone originals and every one was
+// refused (413, 2026-12-22 — "Uploaded 0/41 photos"). Shrunk like the For
+// Sale tab's. A photo the browser can't open to shrink (HEIC in Chrome) goes
+// up as it is only when it fits; otherwise the error says what to do.
+// → { fileBase64, contentType, filename }
+const ORIGINAL_MAX_BYTES = 3 * 1024 * 1024; // ×4/3 for base64 stays under 4.5 MB
+export async function photoForUpload(file) {
+  try {
+    const { fileBase64, contentType, filename } = await shrinkPhoto(file);
+    return { fileBase64, contentType, filename };
+  } catch {
+    if (file.size <= ORIGINAL_MAX_BYTES) {
+      const fileBase64 = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).split(',')[1] || '');
+        r.onerror = () => reject(new Error(`Couldn't read ${file.name || 'that photo'}`));
+        r.readAsDataURL(file);
+      });
+      return { fileBase64, contentType: file.type || 'image/jpeg', filename: file.name || 'photo.jpg' };
+    }
+    throw new Error(`${file.name || 'A photo'} can't be opened here to make it smaller — save it as a JPEG and try again`);
+  }
+}
+
 // The changes a photo call made to the plant, ready to merge into the list.
 const photoPatch = (itemId, r) => ({
   id: itemId,

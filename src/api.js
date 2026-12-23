@@ -74,7 +74,10 @@ async function request(path, { method = 'GET', body, brandId: brandOverride } = 
   // Errors carry the HTTP status, so a caller can tell "you're not signed
   // in" (401) from "the server is having trouble" (5xx / 0).
   if (!res.ok) {
-    throw Object.assign(new Error(data?.error || `Request failed (${res.status})`), { status: res.status });
+    // 413 comes from Vercel itself (a function body caps at 4.5 MB), with no
+    // JSON — say what it means instead of a bare status.
+    const fallback = res.status === 413 ? 'Too big to send — the limit is 4.5 MB per upload' : `Request failed (${res.status})`;
+    throw Object.assign(new Error(data?.error || fallback), { status: res.status });
   }
   return data;
 }
