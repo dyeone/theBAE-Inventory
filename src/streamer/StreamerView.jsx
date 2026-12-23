@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { AuthContext } from '../AuthContext.js';
 import { AvailabilityForm } from '../schedule/AvailabilityForm.jsx';
 import { mondayOf, todayStr, addDays, weekDays, dayName, shortDate, weekLabel, fmtRange, fmtHours, hoursBetween } from '../schedule/weekUtils.js';
+import MarketPrice from '../market/MarketPrice.jsx';
 
 // The streamer's screen (mobile first, like the consultant's): three tabs.
 //   Availability — this week and the next two, by the hour (AvailabilityForm)
@@ -241,6 +242,7 @@ function InventoryTab({ showToast }) {
                   <div className="text-[11px] text-gray-500">list · <b className="text-gray-800">{g.items.length}</b> available</div>
                 </div>
               </div>
+              <MarketPrice variety={g.variety} name={g.name} />
               <div className="mt-1.5 flex flex-wrap items-center gap-1">
                 {skus.map((i) => <span key={i.id} className="font-mono text-[11px] text-gray-700 bg-gray-100 rounded px-1.5 py-0.5">{i.sku}</span>)}
                 {g.items.length > SKU_PREVIEW && (

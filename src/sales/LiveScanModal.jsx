@@ -7,6 +7,7 @@ import { FollowerTicker } from './FollowerTicker.jsx';
 import { buildLookups, computeIdealPrice } from '../inventory/pricing.js';
 import { normalizeSku } from '../labels/boxCode.js';
 import { brandName } from '../brands.js';
+import MarketPrice from '../market/MarketPrice.jsx';
 
 const SOLD_STATUSES = new Set(['sold', 'shipped', 'delivered']);
 const POLL_MS = 1500;
@@ -583,6 +584,7 @@ function NowScanningCard({ entry }) {
           </div>
         </div>
       </div>
+      <MarketPrice variety={variety} name={name} tone="dark" />
       {sellNote ? (
         <div className="mt-3 rounded-lg bg-amber-300 text-gray-900 border-l-8 border-amber-500 px-4 py-3 shadow-inner">
           <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900/80 mb-0.5">Say this</div>

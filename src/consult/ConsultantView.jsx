@@ -3,6 +3,7 @@ import { ArrowLeft, LogOut, ClipboardList, Check, Loader2, Search, ChevronRight,
 import { api } from '../api.js';
 import { AuthContext } from '../AuthContext.js';
 import { LiveReport } from '../sales/LiveReport.jsx';
+import MarketPrice, { MarketStatus } from '../market/MarketPrice.jsx';
 
 // Consultant screen — a phone-first pricing workspace over three tabs.
 //
@@ -48,6 +49,9 @@ export function ConsultantView({ onLogout }) {
   const [tab, setTab] = useState('orders');
   const [species, setSpecies] = useState([]);
   const [stats, setStats] = useState(null);       // { totals, bySpecies } — stock + sales, no costs
+  // Genus names by id, only to match plants to market prices (an epithet like
+  // "Venom" needs its genus); the cards' own text is unchanged.
+  const [genusById, setGenusById] = useState(() => new Map());
   const [toast, setToast] = useState(null);
   // Per-tab "open" record: an order or a sale; null = list.
   const [openPo, setOpenPo] = useState(null);
@@ -63,6 +67,7 @@ export function ConsultantView({ onLogout }) {
     let alive = true;
     api.getSpecies().then(sp => { if (alive) setSpecies(sp || []); }).catch(() => {});
     api.getSpeciesStats().then(st => { if (alive) setStats(st || null); }).catch(() => {});
+    api.getVarieties().then(vs => { if (alive) setGenusById(new Map((vs || []).map(v => [v.id, v.name]))); }).catch(() => {});
     return () => { alive = false; };
   }, []);
 
@@ -85,7 +90,7 @@ export function ConsultantView({ onLogout }) {
         {tab === 'orders' && (
           <OrdersTab
             openPo={openPo} setOpenPo={setOpenPo}
-            speciesById={speciesById} stats={stats}
+            speciesById={speciesById} stats={stats} genusById={genusById}
             onSpeciesSaved={onSpeciesSaved} showToast={showToast}
           />
         )}
@@ -132,7 +137,7 @@ export function ConsultantView({ onLogout }) {
 
 // ─── Orders ──────────────────────────────────────────────────────────────
 
-function OrdersTab({ openPo, setOpenPo, speciesById, stats, onSpeciesSaved, showToast }) {
+function OrdersTab({ openPo, setOpenPo, speciesById, stats, genusById, onSpeciesSaved, showToast }) {
   const [pos, setPos] = useState(null);
   const [progress, setProgress] = useState(null);   // { poId: { received, sold } }
   const [err, setErr] = useState(null);
@@ -167,7 +172,7 @@ function OrdersTab({ openPo, setOpenPo, speciesById, stats, onSpeciesSaved, show
   if (openPo) {
     return (
       <OrderDetail
-        po={openPo} lines={lines} speciesById={speciesById}
+        po={openPo} lines={lines} speciesById={speciesById} genusById={genusById}
         statsBySpecies={stats?.bySpecies || null}
         progress={progress?.[openPo.id] || null}
         onSpeciesSaved={onSpeciesSaved} showToast={showToast}
@@ -177,6 +182,7 @@ function OrdersTab({ openPo, setOpenPo, speciesById, stats, onSpeciesSaved, show
   return (
     <div className="space-y-2">
       <InventorySummary totals={stats?.totals || null} loaded={!!stats} />
+      <MarketStatus showToast={showToast} className="px-1 pt-1" />
       <div className="text-xs text-gray-500 px-1 pt-1">Tap an order to set list prices and seller notes.</div>
       {pos.length === 0 && <div className="py-12 text-center text-gray-500 text-sm">No wholesale orders for this brand yet.</div>}
       {pos.map(po => {
@@ -281,7 +287,7 @@ function SpeciesStats({ st }) {
   );
 }
 
-function OrderDetail({ po, lines, speciesById, statsBySpecies, progress, onSpeciesSaved, showToast }) {
+function OrderDetail({ po, lines, speciesById, genusById, statsBySpecies, progress, onSpeciesSaved, showToast }) {
   const [q, setQ] = useState('');
   if (!lines) return <Loading label="Loading plants…" />;
   const rows = lines.map(l => ({ line: l, sp: speciesById.get(l.speciesId) || null }));
@@ -307,11 +313,12 @@ function OrderDetail({ po, lines, speciesById, statsBySpecies, progress, onSpeci
           </div>
         </div>
         {rows.length > 6 && <SearchBox value={q} onChange={setQ} placeholder="Find a plant…" />}
+        <MarketStatus showToast={showToast} className="px-1 pt-2" />
       </div>
       <div className="space-y-3 mt-2">
         {shown.length === 0 && <div className="py-10 text-center text-gray-500 text-sm">No plants match.</div>}
         {shown.map(({ line, sp }) => (
-          <LineCard key={line.id} line={line} species={sp} stats={statsBySpecies ? (statsBySpecies[line.speciesId] || null) : undefined} onSaved={onSpeciesSaved} showToast={showToast} />
+          <LineCard key={line.id} line={line} species={sp} genus={sp ? genusById?.get(sp.varietyId) : null} stats={statsBySpecies ? (statsBySpecies[line.speciesId] || null) : undefined} onSaved={onSpeciesSaved} showToast={showToast} />
         ))}
       </div>
     </div>
@@ -321,7 +328,7 @@ function OrderDetail({ po, lines, speciesById, statsBySpecies, progress, onSpeci
 // One plant on an order: photo, name, quantities, stock + sales, then the
 // two fields the consultant owns. Each saves on blur (or Enter for the
 // price) so a phone keyboard's "Done" is the whole gesture.
-function LineCard({ line, species, stats, onSaved, showToast }) {
+function LineCard({ line, species, genus, stats, onSaved, showToast }) {
   const [price, setPrice] = useState(species?.idealSellingPrice != null ? String(species.idealSellingPrice) : '');
   const [note, setNote] = useState(species?.sellNote || '');
   const [saving, setSaving] = useState(null);
@@ -393,6 +400,7 @@ function LineCard({ line, species, stats, onSaved, showToast }) {
         </div>
         {hasPrice && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex-shrink-0">priced</span>}
       </div>
+      {species && <MarketPrice variety={genus || species.varietyName} name={species.epithet} showMiss />}
 
       <div className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-3 items-center">
         <label htmlFor={`price-${line.id}`} className="text-sm font-medium text-gray-700">List price</label>

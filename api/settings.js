@@ -1,5 +1,6 @@
 import { supabase, requireAdmin, requireBrand, brandIdFromReq, newId, rolesOf } from './_lib/supabase.js';
 import { wrap, methodNotAllowed } from './_lib/respond.js';
+import { cleanMarketListings } from './_lib/marketListings.js';
 
 // Single-row JSON blob per settings id. Currently used only for
 // id='shipping' (ship-from address + ShipStation defaults), but the
@@ -81,6 +82,13 @@ export default wrap(async (req, res) => {
   // Same no-new-function rationale as the groups above.
   if (typeof action === 'string' && action.startsWith('live-show-')) {
     return handleLiveShow(action, req, res, user, brandId);
+  }
+  // Market prices — Plants Without Borders' public wholesale catalog, read in
+  // an admin / CEO / consultant browser (their site bot-checks servers) and
+  // kept here as one global row (src/market/pwbMarket.js). Same
+  // no-new-function rationale as the groups above.
+  if (typeof action === 'string' && action.startsWith('market-')) {
+    return handleMarket(action, req, res, user);
   }
 
   const id = req.method === 'GET' ? req.query?.id : req.body?.id;
@@ -1155,6 +1163,40 @@ async function handleShifts(action, req, res, user) {
     }
     default: {
       const e = new Error(`Unknown action: ${action}`); e.status = 400; throw e;
+    }
+  }
+}
+
+// ── Market prices (Plants Without Borders) ─────────────────────────────────
+// One global row: the catalog is the same whichever brand looks at it.
+// Listings are [title, handle, lowPrice, highPrice, available(0|1)] — built by
+// src/market/pwbMarket.js compactProduct, checked by _lib/marketListings.js.
+const MARKET_ROW_ID = 'market:pwb';
+const MARKET_SAVE_ROLES = ['admin', 'ceo', 'consultant'];
+
+async function handleMarket(action, req, res, user) {
+  switch (action) {
+    case 'market-get': {
+      // Any active user — public prices, no costs.
+      const { data, error } = await supabase.from('app_settings').select('data').eq('id', MARKET_ROW_ID).maybeSingle();
+      if (error) { const e = new Error(error.message); e.status = 500; throw e; }
+      return res.status(200).json({ catalog: data?.data || null });
+    }
+    case 'market-save': {
+      if (req.method !== 'POST') return methodNotAllowed(res, ['POST']);
+      if (!rolesOf(user).some((r) => MARKET_SAVE_ROLES.includes(r))) {
+        const e = new Error('Only an admin, the CEO or a consultant can refresh market prices'); e.status = 403; throw e;
+      }
+      const listings = cleanMarketListings(req.body?.listings);
+      const catalog = { source: 'pwb', fetchedAt: new Date().toISOString(), count: listings.length, listings };
+      const { error } = await supabase.from('app_settings').upsert({
+        id: MARKET_ROW_ID, data: catalog, updatedAt: catalog.fetchedAt, updatedBy: user.id,
+      });
+      if (error) { const e = new Error(error.message); e.status = 500; throw e; }
+      return res.status(200).json({ fetchedAt: catalog.fetchedAt, count: catalog.count });
+    }
+    default: {
+      const e = new Error('Unknown market action'); e.status = 400; throw e;
     }
   }
 }
