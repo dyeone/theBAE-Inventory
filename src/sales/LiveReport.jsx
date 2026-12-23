@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Radio, ChevronDown } from 'lucide-react';
+import { Loader2, Radio, ChevronDown, Download, Info } from 'lucide-react';
 import { api } from '../api.js';
 import { computeLiveMetrics, BUCKET_MS } from './liveMetrics.js';
+import { computeSessionReport, resultText, sessionReportCsv, MODE_LABEL } from './liveSessionReport.js';
 
-// Post-live report for one sale event, from the show the BAE live widget
-// recorded into it (api/settings.js archiveLiveShow): pace of selling, how
-// gross built over the show, the audience over time, and every lot sold.
+// Post-live report for one sale event. Two sources, either or both:
+//  - a live started from the scan screen (bae-gin "Start Live Mode",
+//    api/_lib/liveSession.js): every plant listed, and what those plants
+//    sold for once Validate Sales has the orders file;
+//  - the show the live widget recorded from the Palmstreet dashboard
+//    (api/settings.js archiveLiveShow): pace of selling, how gross built
+//    over the show, the audience over time, and every lot sold.
 //
 // Charts are hand-rolled SVG on a light surface: one series per chart (no
 // dual axes), thin marks, recessive grid, crosshair + tooltip on hover, the
@@ -27,26 +32,190 @@ const fmtDur = (ms) => {
 };
 
 export function LiveReport({ saleId, sale, showBuyers = true, compact = false }) {
-  const [state, setState] = useState({ loading: true, report: null, live: false, updatedAt: null, error: null });
+  const [state, setState] = useState({ loading: true, report: null, session: null, items: [], live: false, updatedAt: null, error: null });
   useEffect(() => {
     let alive = true;
     api.getLiveShowReport(saleId)
-      .then(r => { if (alive) setState({ loading: false, report: r?.report || null, live: !!r?.live, updatedAt: r?.updatedAt || null, error: null }); })
-      .catch(e => { if (alive) setState({ loading: false, report: null, live: false, updatedAt: null, error: e.message || 'Could not load the live report' }); });
+      .then(r => { if (alive) setState({ loading: false, report: r?.report || null, session: r?.session || null, items: r?.items || [], live: !!r?.live, updatedAt: r?.updatedAt || null, error: null }); })
+      .catch(e => { if (alive) setState({ loading: false, report: null, session: null, items: [], live: false, updatedAt: null, error: e.message || 'Could not load the live report' }); });
     return () => { alive = false; };
   }, [saleId]);
   const m = useMemo(() => (state.report ? computeLiveMetrics(state.report) : null), [state.report]);
+  const sr = useMemo(() => (state.session ? computeSessionReport(state.session, state.items) : null), [state.session, state.items]);
 
   if (state.loading) return <div className="py-12 text-center text-gray-500 text-sm"><Loader2 className="w-5 h-5 animate-spin inline mr-2" />Loading the live report…</div>;
   if (state.error) return <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">{state.error}</div>;
-  if (!state.report || !m) {
+  if (!m && !sr) {
     return (
       <div className="py-10 text-center text-sm text-gray-500">
-        No live was recorded for this sale. The BAE live widget records the show into the sale event while it runs on the Palmstreet dashboard.
+        No live was recorded for this sale. A live is recorded when it's started with Start Live Mode (bae-gin), or by the live widget on the Palmstreet dashboard.
       </div>
     );
   }
-  const r = state.report;
+  return (
+    <div className={compact ? 'space-y-3' : 'space-y-4'}>
+      {sr && <SessionReport r={sr} session={state.session} sale={sale} showBuyers={showBuyers} compact={compact} />}
+      {sr && m && (
+        <div className="pt-3 border-t border-gray-200 text-xs font-semibold uppercase tracking-wider text-gray-500">
+          From the Palmstreet dashboard (live widget)
+        </div>
+      )}
+      {m && <WidgetReport r={state.report} m={m} live={state.live} sale={sale} showBuyers={showBuyers} compact={compact} />}
+    </div>
+  );
+}
+
+// The live started from the scan screen: every plant listed and what it sold for.
+function SessionReport({ r, session, sale, showBuyers, compact }) {
+  const [filter, setFilter] = useState('all');
+  const isUnsold = (x) => x.result === 'unsold' || x.result === 'pending';
+  const counts = {
+    all: r.rows.length,
+    sold: r.rows.filter(x => x.result === 'sold').length,
+    unsold: r.rows.filter(isUnsold).length,
+    failed: r.rows.filter(x => x.result === 'failed').length,
+  };
+  const rows = filter === 'all' ? r.rows
+    : filter === 'unsold' ? r.rows.filter(isUnsold)
+    : r.rows.filter(x => x.result === filter);
+  const modes = Object.entries(r.byMode).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${(MODE_LABEL[k] || k).toLowerCase()}`).join(' · ');
+  const t1 = r.t0 != null && r.tEnd != null ? Math.max(r.tEnd, r.t0 + 10 * 60_000) : null;
+  const endNote = session?.closedBy === 'auto' ? ' · ended automatically (no scans for 3 hours)'
+    : session?.closedBy === 'replaced' ? ' · ended when the next live started' : '';
+  const download = () => {
+    const blob = new Blob([sessionReportCsv(r, { showBuyers })], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `live-report-${String(sale?.date || '').slice(0, 10) || 'live'}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <div className={compact ? 'space-y-3' : 'space-y-4'}>
+      <div className="flex items-start gap-3 flex-wrap">
+        <div className="flex-1 min-w-0">
+          <div className="text-base font-semibold text-gray-900 break-words">{sale?.name || 'Live'}</div>
+          <div className="text-xs text-gray-500">
+            {fmtClock(r.t0)} – {fmtClock(r.tEnd)} · {fmtDur(r.durationMs)}{session?.startedBy ? ` · started by ${session.startedBy}` : ''}
+          </div>
+        </div>
+        {r.ended ? (
+          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-600">
+            Ended {fmtClock(r.tEnd)}{endNote}
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-red-700">
+            <Radio className="w-3.5 h-3.5 animate-pulse" /> LIVE · recording
+          </span>
+        )}
+      </div>
+
+      <div className={`grid gap-2 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'}`}>
+        <Tile label="Plants listed" value={fmtInt(r.listedPlants)} sub={r.listings > r.plants ? `${r.listings} listings in all` : null} />
+        <Tile label="Sold" value={r.salesRecorded ? fmtInt(r.soldCount) : '—'}
+          sub={r.salesRecorded ? (r.sellThrough != null ? `${Math.round(r.sellThrough * 100)}% of plants listed` : null) : 'after Validate Sales'} />
+        <Tile label="Sales" value={r.salesRecorded ? fmtMoney(r.gross) : '—'} sub={r.avgPrice != null ? `avg ${fmtMoney(r.avgPrice)} per plant` : null} />
+        <Tile label="Listing pace" value={r.listingsPerHour != null ? `${r.listingsPerHour.toFixed(1)}/hr` : '—'}
+          sub={r.listingsPerHour != null ? 'listings per hour' : 'too short to tell'} />
+      </div>
+
+      {(modes || r.failedListings > 0) && (
+        <div className="text-xs text-gray-600 bg-gray-50 rounded-xl px-3 py-2 flex flex-wrap gap-x-4 gap-y-1">
+          {modes && <span>Listed as <b className="text-gray-900">{modes}</b></span>}
+          {r.failedListings > 0 && <span className="text-red-700"><b>{r.failedListings}</b> listing{r.failedListings === 1 ? '' : 's'} failed{r.plants > r.listedPlants ? ` (${r.plants - r.listedPlants} plant${r.plants - r.listedPlants === 1 ? '' : 's'} never listed)` : ''}</span>}
+        </div>
+      )}
+
+      {!r.salesRecorded && r.plants > 0 && (
+        <div className="flex items-start gap-2 text-xs text-sky-900 bg-sky-50 border border-sky-100 rounded-xl px-3 py-2">
+          <Info className="w-4 h-4 flex-shrink-0 mt-px" />
+          <span>What sold shows up here once this live's Palmstreet orders file is uploaded with <b>Validate Sales</b> on the Sale tab.</span>
+        </div>
+      )}
+
+      <ChartCard title="Listing pace" sub="Plants listed per 15 minutes">
+        <PaceBars buckets={r.buckets} t0={r.t0} t1={t1} color={C_LOTS} compact={compact} unit="listing" label="Plants listed per 15 minutes" />
+      </ChartCard>
+
+      <div className="bg-white rounded-xl border border-gray-200">
+        <div className="px-3 py-2.5 flex items-center gap-2 flex-wrap border-b border-gray-100">
+          <div className="text-sm font-semibold text-gray-900 mr-auto">Every plant scanned ({r.plants})</div>
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Show">
+            {[['all', 'All'], ['sold', 'Sold'], ['unsold', r.salesRecorded ? 'Not sold' : 'No sale yet'], ['failed', 'Listing failed']]
+              .filter(([k]) => k === 'all' || counts[k] > 0)
+              .map(([k, label]) => (
+                <button key={k} type="button" onClick={() => setFilter(k)} aria-pressed={filter === k}
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium border ${filter === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
+                  {label} <span className="tabular-nums opacity-70">{counts[k]}</span>
+                </button>
+              ))}
+          </div>
+          {r.plants > 0 && (
+            <button type="button" onClick={download} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-emerald-700 border border-emerald-200 hover:bg-emerald-50">
+              <Download className="w-3.5 h-3.5" /> CSV
+            </button>
+          )}
+        </div>
+        {rows.length === 0 ? (
+          <div className="px-3 py-6 text-center text-xs text-gray-400">{r.plants === 0 ? 'Nothing was listed in this live.' : 'No plants here.'}</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-gray-500">
+                <tr>
+                  <th className="text-left px-3 py-1.5 font-medium">Time</th>
+                  <th className="text-left px-3 py-1.5 font-medium">SKU</th>
+                  <th className="text-left px-3 py-1.5 font-medium">Plant</th>
+                  {!compact && <th className="text-left px-3 py-1.5 font-medium">How</th>}
+                  <th className="text-right px-3 py-1.5 font-medium">Listed</th>
+                  <th className="text-left px-3 py-1.5 font-medium">Result</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {rows.map(x => (
+                  <tr key={x.key}>
+                    <td className="px-3 py-1.5 text-gray-500 tabular-nums whitespace-nowrap">{fmtClock(x.firstAt)}</td>
+                    <td className="px-3 py-1.5 font-mono whitespace-nowrap">{x.sku}</td>
+                    <td className="px-3 py-1.5 text-gray-900">
+                      {x.name}
+                      {x.listings > 1 && <span className="ml-1 text-gray-400" title={`Listed ${x.listings} times`}>×{x.listings}</span>}
+                    </td>
+                    {!compact && <td className="px-3 py-1.5 text-gray-600 whitespace-nowrap">{MODE_LABEL[x.mode] || ''}</td>}
+                    <td className="px-3 py-1.5 text-right tabular-nums">{x.price != null ? fmtMoney(x.price) : ''}</td>
+                    <td className="px-3 py-1.5 whitespace-nowrap">
+                      <ResultCell row={x} salesRecorded={r.salesRecorded} showBuyers={showBuyers} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ResultCell({ row, salesRecorded, showBuyers }) {
+  const text = resultText(row, salesRecorded);
+  if (row.result === 'sold') {
+    return (
+      <span className="font-semibold text-emerald-700">
+        {text === 'Given away' ? text : `Sold ${fmtMoney(row.salePrice)}`}
+        {showBuyers && row.buyer && <span className="font-normal text-gray-500"> · @{row.buyer}</span>}
+      </span>
+    );
+  }
+  if (row.result === 'failed') return <span className="text-red-600" title={row.error || ''}>{text}</span>;
+  if (row.result === 'pending') return <span className="text-amber-700">{text}</span>;
+  return <span className="text-gray-500">{text}</span>;
+}
+
+// The show the live widget recorded from the Palmstreet dashboard.
+function WidgetReport({ r, m, live, sale, showBuyers, compact }) {
   return (
     <div className={compact ? 'space-y-3' : 'space-y-4'}>
       <div className="flex items-start gap-3 flex-wrap">
@@ -56,7 +225,7 @@ export function LiveReport({ saleId, sale, showBuyers = true, compact = false })
             {fmtClock(m.t0)} – {fmtClock(m.tEnd)} · {fmtDur(m.durationMs)}{r.streaming ? ` · ${r.streaming}` : ''}
           </div>
         </div>
-        {state.live ? (
+        {live ? (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-red-700">
             <Radio className="w-3.5 h-3.5 animate-pulse" /> LIVE · updating
           </span>
@@ -202,7 +371,7 @@ function LineChart({ points, t0, t1, color, format, label, area = false, compact
 
 // Lots per bucket. Rounded data-ends, 2px surface gaps, only the top bucket
 // direct-labelled, per-bar hover tooltip.
-function PaceBars({ buckets, t0, t1, color, compact = false }) {
+function PaceBars({ buckets, t0, t1, color, compact = false, unit = 'lot', label = 'Lots sold per 15 minutes' }) {
   const [hover, setHover] = useState(null);
   const { W, H, PL, PR, PT, PB } = compact ? DIMS.compact : DIMS.wide;
   if (!buckets || buckets.length === 0 || t0 == null || t1 == null) {
@@ -218,7 +387,7 @@ function PaceBars({ buckets, t0, t1, color, compact = false }) {
   const top = buckets.reduce((b, c) => (c.count > (b?.count ?? -1) ? c : b), null);
   return (
     <div className="relative">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" role="img" aria-label="Lots sold per 15 minutes">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" role="img" aria-label={label}>
         {yTicks.map(v => (
           <g key={v}>
             <line x1={PL} x2={W - PR} y1={y(v)} y2={y(v)} stroke="#e5e7eb" strokeWidth="1" />
@@ -246,7 +415,7 @@ function PaceBars({ buckets, t0, t1, color, compact = false }) {
         <div className="absolute pointer-events-none bg-gray-900 text-white text-xs rounded-lg px-2.5 py-1.5 shadow"
           style={{ left: `${Math.min(88, Math.max(4, ((x(hover.t) + bw / 2) / W) * 100))}%`, top: 4, transform: 'translateX(-50%)' }}>
           <div className="text-gray-300">{fmtClock(hover.t)} – {fmtClock(hover.t + BUCKET_MS)}</div>
-          <div className="font-semibold">{hover.count} lot{hover.count === 1 ? '' : 's'}{hover.gross ? ` · ${fmtMoney(hover.gross)}` : ''}</div>
+          <div className="font-semibold">{hover.count} {unit}{hover.count === 1 ? '' : 's'}{hover.gross ? ` · ${fmtMoney(hover.gross)}` : ''}</div>
         </div>
       )}
     </div>

@@ -43,15 +43,17 @@ export function SalesView({
   const [tab, setTab] = useState('active');
   // TikTok live setup modal (bulk-load TC per PO + Seller Center export).
   const [tiktokSale, setTiktokSale] = useState(null);
-  // Sales with a recorded live (the BAE live widget archives the show into
-  // its sale event) get a "Live report" button.
+  // Sales with a recorded live (started with Start Live Mode on bae-gin, or
+  // archived by the live widget) get a "Live report" button. Re-read when the
+  // sales list changes, so a live just started or ended shows up.
   const [liveSaleIds, setLiveSaleIds] = useState(() => new Set());
   const [liveReportSale, setLiveReportSale] = useState(null);
+  const saleIdsKey = useMemo(() => sales.map(s => `${s.id}:${s.status}`).join(','), [sales]);
   useEffect(() => {
     let alive = true;
     api.getLiveShowArchived().then(ids => { if (alive) setLiveSaleIds(new Set(ids)); }).catch(() => {});
     return () => { alive = false; };
-  }, []);
+  }, [saleIdsKey]);
   const speciesById = useMemo(() => new Map((species || []).map(s => [s.id, s])), [species]);
   // Consignment (seller sections + settlement) is a BAE-only workflow.
   const isBae = activeBrand === 'bae';
@@ -80,7 +82,9 @@ export function SalesView({
           {onStartLiveScan && (
             <button
               onClick={onStartLiveScan}
-              title="Open the live-scan window — every barcode scan auto-pushes the SKU to Palmstreet"
+              title={activeBrand === 'bae-gin'
+                ? 'Start a live: creates its sale event, lists every scanned SKU on Palmstreet, and gives a report when you click End live'
+                : 'Open the live-scan window — every barcode scan auto-pushes the SKU to Palmstreet'}
               className="flex items-center gap-1.5 px-4 py-2.5 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white text-sm font-medium rounded-lg"
             >
               <Radio className="w-4 h-4" /> Start Live Mode
@@ -319,7 +323,7 @@ function SaleCard({
 
       {isClosed ? (
         <div className="text-xs text-gray-500 text-center py-3 bg-gray-50 rounded-lg mt-auto">
-          Sale complete — all boxes shipped
+          {saleLots.length === 0 && hasLiveReport ? 'Live ended — its report is under Live Report' : 'Sale complete — all boxes shipped'}
         </div>
       ) : (
         <div className="space-y-2 mt-auto">

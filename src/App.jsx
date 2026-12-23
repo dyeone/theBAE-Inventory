@@ -2061,6 +2061,13 @@ function StaffOrAdminInventory() {
           showToast={showToast}
           canTransfer={isAdmin && (currentUser.brandIds || []).some((b) => b !== activeBrand)}
           onItemsChanged={async () => { applyItemsFresh(await api.getItems()); }}
+          onSalesChanged={async () => {
+            // A live started / ended here is a sale event: keep the Sale tab current.
+            try {
+              const fresh = await api.getSales();
+              setSales([...fresh].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)));
+            } catch { /* the tab catches up on its next load */ }
+          }}
         />
       )}
       {showValidateSales && (

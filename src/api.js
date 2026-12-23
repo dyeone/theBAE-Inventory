@@ -139,6 +139,15 @@ export const api = {
   // overlay so the streamer sees the recommended price + sell note on the
   // Palmstreet tab. Fire-and-forget from the scan screen.
   liveScanSave: (scan) => request('/settings', { method: 'POST', body: { action: 'live-show-scan-save', scan } }),
+  // Lives started from the scan screen (bae-gin): each is its own sale event
+  // with every plant listed recorded (api/_lib/liveSession.js).
+  // start → { sale, session } | { needsChoice, open }; save/end merge scans by id.
+  liveSessionStart: ({ mode = 'auto', saleId = null, name, date, startTime } = {}) =>
+    request('/settings', { method: 'POST', body: { action: 'live-show-session-start', mode, saleId, name, date, startTime } }),
+  liveSessionSave: (saleId, scans) =>
+    request('/settings', { method: 'POST', body: { action: 'live-show-session-save', saleId, scans } }),
+  liveSessionEnd: (saleId, scans) =>
+    request('/settings', { method: 'POST', body: { action: 'live-show-session-end', saleId, scans } }),
   // Post-live report: the show archived into its sale event (+ time series).
   getLiveShowReport: (saleId) =>
     request(`/settings?action=live-show-report&saleId=${encodeURIComponent(saleId)}`),

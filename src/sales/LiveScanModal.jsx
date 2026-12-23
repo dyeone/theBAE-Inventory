@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  X, Radio, ScanLine, AlertTriangle, Check, Loader2, WifiOff, Wifi, RotateCw,
+  X, Radio, ScanLine, AlertTriangle, Check, Loader2, WifiOff, Wifi, RotateCw, CircleStop,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { FollowerTicker } from './FollowerTicker.jsx';
@@ -8,9 +8,12 @@ import { buildLookups, computeIdealPrice } from '../inventory/pricing.js';
 import { normalizeSku } from '../labels/boxCode.js';
 import { brandName } from '../brands.js';
 import MarketPrice from '../market/MarketPrice.jsx';
+import { LiveReport } from './LiveReport.jsx';
+import { LIVE_SESSION_BRANDS, liveSaleName, localYmd } from './liveSessionReport.js';
 
 const SOLD_STATUSES = new Set(['sold', 'shipped', 'delivered']);
 const POLL_MS = 1500;
+const SESSION_FLUSH_MS = 2500;   // recorded listings go to the live event at most this often
 
 // The three Palmstreet listing modes. `key` is what the bridge dispatches
 // on (matches MODE_CONFIG in bridge/index.js); `hint` tells the operator
@@ -78,7 +81,7 @@ function asciiTitle(name, sku) {
 // Live Scan Mode — keep the input autofocused; every barcode scan
 // resolves the SKU locally and enqueues a Palmstreet listing job.
 // No per-scan confirmation: scan = list it.
-export function LiveScanModal({ items, varieties, species, idealRate, onClose, isAdmin, activeBrand, showToast, onItemsChanged, canTransfer = false }) {
+export function LiveScanModal({ items, varieties, species, idealRate, onClose, isAdmin, activeBrand, showToast, onItemsChanged, onSalesChanged, canTransfer = false }) {
   const lookups = useMemo(() => buildLookups(varieties, species), [varieties, species]);
   // Plants this session learned about from the server — added to this
   // brand after the page loaded, or moved in from the other brand (keyed
@@ -130,11 +133,103 @@ export function LiveScanModal({ items, varieties, species, idealRate, onClose, i
   };
   const inputRef = useRef(null);
 
+  // ── The live event (brands in LIVE_SESSION_BRANDS) ──────────────────────
+  // Opening this window starts a live: its own sale event, and every plant
+  // listed from here is recorded into it (api/_lib/liveSession.js). "End
+  // live" closes the event and shows its report. Closing the window does NOT
+  // end the live — reopening offers to continue it.
+  // phase: starting | choice | recording | error | ending | ended
+  const sessionOn = LIVE_SESSION_BRANDS.has(activeBrand);
+  const [live, setLive] = useState(() => (sessionOn ? { phase: 'starting' } : null));
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const logRef = useRef(new Map());     // scan id → scan, the whole live
+  const dirtyRef = useRef(new Map());   // scan id → revision not yet saved
+  const revRef = useRef(0);
+  const flushRef = useRef(null);        // the save in flight, if any
+  const [logCount, setLogCount] = useState(0);   // plants listed (a re-listed plant counts once)
+  const countPlants = () => setLogCount(new Set([...logRef.current.values()].map(sc => sc.itemId || sc.sku)).size);
+  const [saveWarn, setSaveWarn] = useState('');
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const recordScan = useCallback((id, patch) => {
+    if (!sessionOn) return;
+    const prev = logRef.current.get(id);
+    logRef.current.set(id, { ...(prev || {}), ...patch, id });
+    dirtyRef.current.set(id, ++revRef.current);
+    if (!prev) countPlants();
+  }, [sessionOn]);
+  // Send what changed since the last save. One save at a time; a scan that
+  // changed again while its save was in flight stays queued for the next.
+  const flush = useCallback(() => {
+    const l = liveRef.current;
+    if (!l?.sale || (l.phase !== 'recording' && l.phase !== 'ended')) return Promise.resolve(true);
+    if (flushRef.current) return flushRef.current;
+    if (dirtyRef.current.size === 0) return Promise.resolve(true);
+    const sent = [...dirtyRef.current.entries()].slice(0, 200);
+    const p = api.liveSessionSave(l.sale.id, sent.map(([id]) => logRef.current.get(id)))
+      .then(() => {
+        for (const [id, rev] of sent) if (dirtyRef.current.get(id) === rev) dirtyRef.current.delete(id);
+        setSaveWarn('');
+        return true;
+      })
+      .catch((e) => { setSaveWarn(e.message || 'network error'); return false; })
+      .finally(() => { flushRef.current = null; });
+    flushRef.current = p;
+    return p;
+  }, []);
+  useEffect(() => {
+    if (!sessionOn) return undefined;
+    const id = setInterval(flush, SESSION_FLUSH_MS);
+    return () => { clearInterval(id); flush(); };   // closing the window: one last save
+  }, [sessionOn, flush]);
+
+  const startLive = useCallback(async (mode = 'auto', saleId = null) => {
+    setLive((l) => ({ ...(l || {}), phase: 'starting', error: null }));
+    try {
+      const now = new Date();
+      const r = await api.liveSessionStart({ mode, saleId, name: liveSaleName(now), date: localYmd(now), startTime: now.toISOString() });
+      if (r.needsChoice) { setLive({ phase: 'choice', open: r.open }); return; }
+      // Continuing: the live's earlier listings count toward its total.
+      for (const sc of r.session?.scans || []) if (sc?.id && !logRef.current.has(sc.id)) logRef.current.set(sc.id, sc);
+      countPlants();
+      setLive({ phase: 'recording', sale: r.sale, how: r.created ? 'created' : r.attached ? 'attached' : 'continued' });
+      onSalesChanged?.();
+    } catch (e) {
+      setLive({ phase: 'error', error: e.message || 'network error' });
+    }
+  }, [onSalesChanged]);
+  const startedRef = useRef(false);
+  useEffect(() => {
+    if (!sessionOn || startedRef.current) return;
+    startedRef.current = true;
+    startLive('auto');
+  }, [sessionOn, startLive]);
+
+  const endLive = async () => {
+    const l = liveRef.current;
+    if (!l?.sale || l.phase !== 'recording') return;
+    setLive((x) => ({ ...x, phase: 'ending' }));
+    // Let a save in flight land first, so it can't overwrite the end.
+    if (flushRef.current) await flushRef.current;
+    const sent = [...dirtyRef.current.entries()];
+    try {
+      await api.liveSessionEnd(l.sale.id, sent.slice(0, 200).map(([id]) => logRef.current.get(id)));
+      for (const [id, rev] of sent.slice(0, 200)) if (dirtyRef.current.get(id) === rev) dirtyRef.current.delete(id);
+      setConfirmEnd(false);
+      setLive((x) => ({ ...x, phase: 'ended' }));
+      onSalesChanged?.();
+    } catch (e) {
+      setLive((x) => ({ ...x, phase: 'recording' }));
+      showToast?.(`Couldn't end the live: ${e.message || 'network error'}`, 'error');
+    }
+  };
+  const ended = live?.phase === 'ended';
+
   // Refocus the scanner input on every render unless the operator is
   // typing in the (rare) force-push confirm dialog. Scanners are HID
   // devices that just emit characters — losing focus = lost scans.
   useEffect(() => {
-    if (!forcePush) inputRef.current?.focus();
+    if (!forcePush && !confirmEnd && !ended) inputRef.current?.focus();
   });
 
   // The other brand's in-stock SKUs, once per open (see theirSkus).
@@ -177,6 +272,13 @@ export function LiveScanModal({ items, varieties, species, idealRate, onClose, i
         const jobs = await api.bridgeStatus(ids);
         if (cancelled) return;
         const byId = new Map(jobs.map(j => [j.id, j]));
+        for (const p of pending) {
+          const j = byId.get(p.jobId);
+          if (!j) continue;
+          if (j.status === 'done') recordScan(p.tempId, { state: 'live', error: null });
+          else if (j.status === 'failed') recordScan(p.tempId, { state: 'failed', error: j.error || 'Bridge error' });
+          else if (j.status === 'running' && p.state !== 'pushing') recordScan(p.tempId, { state: 'pushing' });
+        }
         setEntries(prev => prev.map(e => {
           const j = e.jobId && byId.get(e.jobId);
           if (!j) return e;
@@ -189,7 +291,7 @@ export function LiveScanModal({ items, varieties, species, idealRate, onClose, i
     };
     const id = setInterval(tick, POLL_MS);
     return () => { cancelled = true; clearInterval(id); };
-  }, [entries]);
+  }, [entries, recordScan]);
 
   // See the pricing note above MODES. Returns the figure typed on the phone
   // for this mode. Items with no list price and no recorded cost fall back
@@ -225,6 +327,10 @@ export function LiveScanModal({ items, varieties, species, idealRate, onClose, i
       { tempId, sku: item.sku, name: item.name, variety: item.variety, price, amount, mode: m, state: 'queued', jobId: null, scannedAt, forced, listPrice, sellNote },
       ...prev,
     ].slice(0, 50));
+    recordScan(tempId, {
+      at: scannedAt, sku: item.sku, itemId: item.id || null, name: item.name, variety: item.variety,
+      mode: m, price: amount ?? price, listPrice, forced, state: 'queued', error: null,
+    });
     // Tell the on-page overlay (Palmstreet tab) what was just scanned. Best
     // effort — the listing push below must not wait on it or fail with it.
     api.liveScanSave({ at: scannedAt, sku: item.sku, name: item.name, variety: item.variety, mode: m, price: amount ?? price, listPrice, sellNote, forced })
@@ -248,6 +354,7 @@ export function LiveScanModal({ items, varieties, species, idealRate, onClose, i
       setEntries(prev => prev.map(e => e.tempId === tempId ? { ...e, jobId: job.id } : e));
     } catch (e) {
       setEntries(prev => prev.map(en => en.tempId === tempId ? { ...en, state: 'failed', errorMsg: e.message } : en));
+      recordScan(tempId, { state: 'failed', error: e.message || 'Could not queue the listing' });
     }
   };
 
@@ -435,6 +542,23 @@ export function LiveScanModal({ items, varieties, species, idealRate, onClose, i
           </div>
         </div>
 
+        {sessionOn && (
+          <LiveEventBar
+            live={live}
+            count={logCount}
+            saveWarn={saveWarn}
+            onContinue={() => startLive('continue', live?.open?.sale?.id)}
+            onNew={() => startLive('new')}
+            onRetry={() => startLive('auto')}
+            onEnd={() => setConfirmEnd(true)}
+          />
+        )}
+
+        {ended ? (
+          <div className="flex-1 overflow-y-auto px-5 py-4">
+            <LiveReport key={live.sale.id} saleId={live.sale.id} sale={live.sale} showBuyers={!!isAdmin} />
+          </div>
+        ) : (<>
         <div className="px-5 pt-4 flex-shrink-0">
           <div className="mb-3">
             <div className="flex rounded-xl border border-gray-200 bg-gray-100 p-1" role="group" aria-label="Listing mode">
@@ -525,8 +649,19 @@ export function LiveScanModal({ items, varieties, species, idealRate, onClose, i
             </div>
           )}
         </div>
+        </>)}
 
       </div>
+        {confirmEnd && live?.sale && (
+          <EndLiveDialog
+            name={live.sale.name}
+            count={logCount}
+            stillListing={entries.filter(e => e.state === 'queued' || e.state === 'pushing').length}
+            ending={live.phase === 'ending'}
+            onConfirm={endLive}
+            onCancel={() => setConfirmEnd(false)}
+          />
+        )}
         {forcePush && (
           <ForcePushDialog
             sku={forcePush.sku}
@@ -538,6 +673,126 @@ export function LiveScanModal({ items, varieties, species, idealRate, onClose, i
             onCancel={() => setForcePush(null)}
           />
         )}
+      </div>
+    </div>
+  );
+}
+
+// What the live is recording into, under the window's title. A choice when
+// a live from this screen is still open; End live while recording.
+function LiveEventBar({ live, count, saveWarn, onContinue, onNew, onRetry, onEnd }) {
+  if (!live) return null;
+  const clock = (t) => { try { return new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch { return ''; } };
+  const plants = (n) => `${n} ${n === 1 ? 'plant' : 'plants'} listed`;
+  if (live.phase === 'starting') {
+    return (
+      <div className="mx-5 mt-3 flex items-center gap-2 rounded-xl bg-gray-50 border border-gray-200 px-3 py-2 text-sm text-gray-600 flex-shrink-0">
+        <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" /> Setting up the live event…
+      </div>
+    );
+  }
+  if (live.phase === 'choice') {
+    const o = live.open || {};
+    return (
+      <div className="mx-5 mt-3 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-sm text-amber-900 flex-shrink-0">
+        <div>
+          The live you started at <b>{clock(o.startedAt)}</b>{o.sale?.name ? <> (“{o.sale.name}”)</> : null} hasn't been ended — {plants(o.plants ?? o.scans ?? 0)}.
+        </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" onClick={onContinue} className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium">
+            Continue that live
+          </button>
+          <button type="button" onClick={onNew} className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-800 hover:bg-amber-100 font-medium">
+            End it and start a new live
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (live.phase === 'error') {
+    return (
+      <div className="mx-5 mt-3 flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800 flex-shrink-0">
+        <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+        <div className="flex-1 min-w-0">
+          Couldn't set up the live event ({live.error}). Scans still list on Palmstreet, but this live won't have a report.
+        </div>
+        <button type="button" onClick={onRetry} className="px-2.5 py-1 rounded-lg bg-white border border-red-300 text-red-700 hover:bg-red-100 font-medium flex-shrink-0">
+          Try again
+        </button>
+      </div>
+    );
+  }
+  if (live.phase === 'ended') {
+    return (
+      <div className="mx-5 mt-3 flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-sm text-emerald-800 flex-shrink-0">
+        <Check className="w-4 h-4 flex-shrink-0" />
+        <span className="min-w-0">Live ended · <b>{live.sale?.name}</b> is closed. Its report stays on the Sale tab (Archive → Live report).</span>
+      </div>
+    );
+  }
+  // recording / ending
+  const ending = live.phase === 'ending';
+  return (
+    <div className="mx-5 mt-3 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-900 flex-shrink-0">
+      <div className="flex items-center gap-2">
+        <span className="relative flex w-2.5 h-2.5 flex-shrink-0" aria-hidden="true">
+          <span className="absolute inline-flex w-full h-full rounded-full bg-red-500 opacity-60 animate-ping" />
+          <span className="relative inline-flex w-2.5 h-2.5 rounded-full bg-red-600" />
+        </span>
+        <span className="flex-1 min-w-0">
+          {live.how === 'continued' ? 'Continuing' : 'Recording'} <b className="break-words">{live.sale?.name}</b>
+          <span className="text-red-700/80"> · {plants(count)}</span>
+        </span>
+        <button
+          type="button"
+          onClick={onEnd}
+          disabled={ending}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 active:bg-red-800 disabled:opacity-60 text-white font-semibold flex-shrink-0"
+        >
+          {ending ? <Loader2 className="w-4 h-4 animate-spin" /> : <CircleStop className="w-4 h-4" />} End live
+        </button>
+      </div>
+      <div className="text-[11px] text-red-700/80 mt-0.5">
+        {live.how === 'attached' ? 'The dashboard widget started this event — the plants you scan are added to it. ' : ''}
+        Closing this window doesn't end the live. Click End live when you're done to close the event and see its report.
+      </div>
+      {saveWarn && (
+        <div className="text-[11px] text-amber-800 mt-1 flex items-center gap-1">
+          <AlertTriangle className="w-3 h-3 flex-shrink-0" /> Not saved to the live event yet — retrying ({saveWarn}).
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EndLiveDialog({ name, count, stillListing, ending, onConfirm, onCancel }) {
+  return (
+    <div className="absolute inset-0 bg-black/40 flex items-center justify-center p-4 z-10">
+      <div className="bg-white rounded-xl max-w-sm w-full p-5">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center flex-shrink-0">
+            <CircleStop className="w-5 h-5 text-red-600" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h4 className="font-semibold text-gray-900">End the live?</h4>
+            <p className="text-sm text-gray-600 mt-1">
+              “{name}” closes with {count} {count === 1 ? 'plant' : 'plants'} listed, and its report opens here.
+            </p>
+            {stillListing > 0 && (
+              <p className="text-xs text-gray-500 mt-1">
+                {stillListing} {stillListing === 1 ? 'listing is' : 'listings are'} still going through — keep this window open a moment and the results are still recorded.
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 mt-4">
+          <button onClick={onCancel} disabled={ending} className="px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-lg disabled:opacity-50">
+            Keep going
+          </button>
+          <button onClick={onConfirm} disabled={ending} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg disabled:opacity-60">
+            {ending && <Loader2 className="w-4 h-4 animate-spin" />} End live
+          </button>
+        </div>
       </div>
     </div>
   );
