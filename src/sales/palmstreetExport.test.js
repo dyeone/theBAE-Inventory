@@ -1,6 +1,6 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { exportSelectedToPalmstreet, exportPoolToPalmstreet, exportPalmstreetCsv, exportAvailableToPalmstreet, mediaCell, HEADERS } from './palmstreetExport.js';
+import { exportSelectedToPalmstreet, exportPoolToPalmstreet, exportPalmstreetCsv, exportAvailableToPalmstreet, mediaCells, HEADERS } from './palmstreetExport.js';
 
 // The browser's download, caught.
 let file;
@@ -27,14 +27,14 @@ test('plants in an upcoming event export, by code, under the event\'s name', () 
   assert.deepEqual(r, { ok: true, count: 3, unpriced: 0, giveaways: 0 });
   assert.equal(file.name, 'palmstreet-purge-friday-2026-12-18.csv');
   assert.deepEqual(titles(), ['B1 Red Queen F3', 'B2 Red Queen F3', 'B10 Red Queen F3']);
-  assert.deepEqual(lines()[0].slice(2, 5), ['https://x.test/a.jpg', '100', '1']);
-  assert.equal(lines()[0][11], 'B-ANT-T1');
+  assert.deepEqual(lines()[0].slice(2, 7), ['https://x.test/a.jpg', '', '', '100', '1']);
+  assert.equal(lines()[0][13], 'B-ANT-T1');
 });
 
 test('the confirmed listing name is the one that goes out; no price goes out at $0', () => {
   const r = exportSelectedToPalmstreet([plant(1, { listingDetails: { title: 'Red Queen F4' }, listingPrice: null })]);
   assert.equal(r.unpriced, 1);
-  assert.deepEqual([titles()[0], lines()[0][3]], ['B1 Red Queen F4', '0']);
+  assert.deepEqual([titles()[0], lines()[0][5]], ['B1 Red Queen F4', '0']);
   assert.match(file.name, /^palmstreet-selected-\d{4}-\d{2}-\d{2}\.csv$/);
 });
 
@@ -53,21 +53,22 @@ test('giveaways are left out', () => {
   assert.equal(file, null);
 });
 
-// Palmstreet's template, to the letter.
+// Palmstreet's template, copied from its "sample importer" sheet.
 const TEMPLATE = [
-  'Title (product name, 80 character max)*', 'Item description*', 'Image URL',
+  'Title (product name, 80 character max)*', 'Item description*',
+  'Cover Image or Video URL', 'Image 2 or Video 2 URL ', 'Image 3 or Video 3 URL ',
   'Price*', 'Quantity* ', 'Variation 1 name', 'Variation 1 value ', 'Variation 2 name', 'Variation 2 value',
   'Variation 3 name', 'Variation 3 value', 'SKU', 'Mark "Yes" for Private listing', 'Shipping (Leave empty will follow store setting...)',
 ];
 
-test('the columns are the template\'s, in every export, all links in the one cell', () => {
+test('the columns are the template\'s, in every export', () => {
   assert.deepEqual(HEADERS, TEMPLATE);
   const full = plant(1, {
     status: 'available',
     listingDetails: { description: 'dark', variations: [{ name: 'Size', value: '4in' }], private: true, shipping: 'FREE' },
     photoUrls: ['https://x.test/1.jpg', 'https://x.test/2.jpg'], videoUrls: ['https://x.test/v.mp4'],
   });
-  const row = 'dark,"https://x.test/1.jpg,https://x.test/2.jpg,https://x.test/v.mp4",100,1,Size,4in,,,,,B-ANT-T1,Yes,FREE';
+  const tail = ['dark', 'https://x.test/1.jpg', 'https://x.test/2.jpg', 'https://x.test/v.mp4', '100', '1', 'Size', '4in', '', '', '', '', 'B-ANT-T1', 'Yes', 'FREE'];
   for (const run of [
     () => exportSelectedToPalmstreet([full]),
     () => exportPoolToPalmstreet([full]),
@@ -75,17 +76,25 @@ test('the columns are the template\'s, in every export, all links in the one cel
     () => exportAvailableToPalmstreet([{ ...full, saleId: null }]),
   ]) {
     assert.equal(run().ok, true);
-    const line = file.text.split('\n')[1];
-    assert.equal(line.slice(line.indexOf(',') + 1), row);
+    assert.deepEqual(lines()[0].slice(1), tail);
+    assert.equal(lines()[0].length, TEMPLATE.length);
   }
 });
 
-test('the image cell: cover first, every photo, then .mp4 / .mov videos only', () => {
-  const cell = (photos, videos, over) => mediaCell({ brandId: 'bae', photoUrls: photos, videoUrls: videos, ...over });
-  assert.equal(cell(['1', '2', '3', '4'], ['a.mp4', 'b.MOV', 'c.mov?x=1']), '1,2,3,4,a.mp4,b.MOV,c.mov?x=1');
-  assert.equal(cell(['1'], ['a.webm', 'b.m4v', 'c.mp4']), '1,c.mp4');
-  assert.equal(cell(['1'], []), '1');
-  assert.equal(cell(['1', '2'], [], { imageUrl: 'pasted' }), 'pasted,1,2');
-  assert.match(cell([], ['a.mp4']), /bae-mystery-tile\.png,a\.mp4$/);
-  assert.equal(cell([], ['a.mp4'], { brandId: 'bae-gin' }), 'a.mp4');
+test('three picture columns: cover first, the video kept', () => {
+  const p = (photos, videos, over) => mediaCells({ brandId: 'bae', photoUrls: photos, videoUrls: videos, ...over });
+  assert.deepEqual(p(['1', '2', '3', '4'], []), ['1', '2', '3']);
+  assert.deepEqual(p(['1', '2', '3', '4'], ['v1.mp4', 'v2.mp4']), ['1', '2', 'v1.mp4']);
+  assert.deepEqual(p(['1'], ['v1.mp4', 'v2.mp4', 'v3.mp4']), ['1', 'v1.mp4', 'v2.mp4']);
+  assert.deepEqual(p(['1'], []), ['1', '', '']);
+  assert.deepEqual(p(['1', '2'], [], { imageUrl: 'pasted' }), ['pasted', '1', '2']);
+  assert.match(p([], ['v1.mp4'])[0], /bae-mystery-tile/);
+  assert.deepEqual(p([], ['v1.mp4'], { brandId: 'bae-gin' }), ['v1.mp4', '', '']);
+});
+
+test('picture columns: only .mp4 / .mov videos, so a .webm never takes the video spot', () => {
+  const cells = (videos) => mediaCells({ brandId: 'bae', photoUrls: ['1', '2', '3'], videoUrls: videos });
+  assert.deepEqual(cells(['a.webm', 'b.m4v']), ['1', '2', '3']);
+  assert.deepEqual(cells(['a.webm', 'b.MOV?x=1']), ['1', '2', 'b.MOV?x=1']);
+  assert.deepEqual(cells(['c.mp4']), ['1', '2', 'c.mp4']);
 });
