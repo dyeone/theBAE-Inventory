@@ -2,6 +2,7 @@ import { useMemo, useState, useEffect } from 'react';
 import { Archive, Package, DollarSign, TrendingUp, Target, Sparkles, Sprout } from 'lucide-react';
 import { StatCard } from '../ui/StatCard.jsx';
 import { DashboardTasks } from '../tasks/DashboardTasks.jsx';
+import { ScheduleCalendar } from '../schedule/ScheduleCalendar.jsx';
 
 // Dollar formatter — prefixes $ and adds thousand-separators so
 // "1234567" reads as "$1,234,567" instead of as a bare number.
@@ -33,6 +34,7 @@ export function Dashboard({
   idealRate, onIdealRateChange,
   acclimatedRate, onAcclimatedRateChange,
   tasks = [], onSaveTask, onToggleTask, onOpenCalendar, currentUserId,
+  isAdmin = false, onOpenSchedule = null,
 }) {
   const recentSold = items
     .filter(i => ['sold','shipped','delivered'].includes(i.status))
@@ -129,6 +131,9 @@ export function Dashboard({
     // can push the page wider than the viewport otherwise. Clipping here
     // is the defensive choice rather than chasing every truncate site.
     <div className="space-y-6 overflow-x-hidden">
+      {/* The team's week — planned by the admin in the Schedule tab. */}
+      <ScheduleCalendar me={currentUserId} isAdmin={isAdmin} onEdit={onOpenSchedule} />
+
       {/* Primary stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <StatCard icon={Archive} label="Active SKUs" value={stats.totalActive} sub={`${stats.tcCount} TC · ${stats.plantCount} Plant`} color="emerald" />

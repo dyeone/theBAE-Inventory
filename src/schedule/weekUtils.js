@@ -57,6 +57,15 @@ export function fmtTime(t) {
 export const fmtRange = (from, to) => (from && to ? `${fmtTime(from)}–${fmtTime(to)}` : '');
 export const fmtHours = (h) => (Number.isInteger(h) ? `${h}h` : `${h.toFixed(1).replace(/\.0$/, '')}h`);
 
+// Roster roles (api/settings.js shiftRole): label + the colour of a shift's edge.
+export const SHIFT_ROLE = {
+  admin: { label: 'Admin', edge: 'border-l-gray-400', dot: 'bg-gray-400' },
+  streamer: { label: 'Streamer', edge: 'border-l-rose-400', dot: 'bg-rose-400' },
+  packer: { label: 'Packer', edge: 'border-l-sky-500', dot: 'bg-sky-500' },
+  both: { label: 'Packer + Streamer', edge: 'border-l-violet-500', dot: 'bg-violet-500' },
+};
+export const shiftRoleOf = (role) => SHIFT_ROLE[role] || SHIFT_ROLE.packer;
+
 export const DEFAULT_FROM = '09:00';
 export const DEFAULT_TO = '17:00';
 

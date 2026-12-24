@@ -3,7 +3,8 @@ import { LogOut, Radio, CalendarDays, CalendarCheck, Boxes, Search, ChevronLeft,
 import { api } from '../api.js';
 import { AuthContext } from '../AuthContext.js';
 import { AvailabilityForm } from '../schedule/AvailabilityForm.jsx';
-import { mondayOf, todayStr, addDays, weekDays, dayName, shortDate, weekLabel, fmtRange, fmtHours, hoursBetween } from '../schedule/weekUtils.js';
+import { ScheduleCalendar } from '../schedule/ScheduleCalendar.jsx';
+import { mondayOf, todayStr, addDays } from '../schedule/weekUtils.js';
 import MarketPrice from '../market/MarketPrice.jsx';
 
 // The streamer's screen (mobile first, like the consultant's): three tabs.
@@ -14,17 +15,18 @@ import MarketPrice from '../market/MarketPrice.jsx';
 //                  reads are the consultant-safe ones (items action=stock,
 //                  species GET strips wholesale prices for this role).
 
-const TABS = [['availability', 'Availability'], ['schedule', 'Schedule'], ['inventory', 'Inventory']];
+const TABS = [['schedule', 'Schedule'], ['availability', 'Availability'], ['inventory', 'Inventory']];
 const TAB_ICON = { availability: <CalendarDays className="w-6 h-6" />, schedule: <CalendarCheck className="w-6 h-6" />, inventory: <Boxes className="w-6 h-6" /> };
 
 // The schedule and availability are shared across brands (one team); only
 // the Inventory tab is per brand, so the brand strip shows there alone.
-// Switching brand remounts the app, so the open tab is remembered.
+// The screen opens on the Schedule (the team's week); switching brand
+// remounts the app, so the open tab is remembered for this browser tab only.
 const TAB_KEY = 'streamer-tab';
 export function StreamerView({ onLogout, onSwitchToPacker }) {
   const { currentUser, activeBrand, brands, switchBrand } = useContext(AuthContext);
-  const [tab, setTabState] = useState(() => { try { const t = localStorage.getItem(TAB_KEY); return TABS.some(([id]) => id === t) ? t : 'availability'; } catch { return 'availability'; } });
-  const setTab = (t) => { setTabState(t); try { localStorage.setItem(TAB_KEY, t); } catch { /* fine */ } };
+  const [tab, setTabState] = useState(() => { try { const t = sessionStorage.getItem(TAB_KEY); return TABS.some(([id]) => id === t) ? t : 'schedule'; } catch { return 'schedule'; } });
+  const setTab = (t) => { setTabState(t); try { sessionStorage.setItem(TAB_KEY, t); } catch { /* fine */ } };
   const [toast, setToast] = useState(null);
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 2500); };
 
@@ -64,7 +66,7 @@ export function StreamerView({ onLogout, onSwitchToPacker }) {
 
       <div className="flex-1 w-full max-w-md mx-auto px-3 py-3 pb-28">
         {tab === 'availability' && <AvailabilityTab />}
-        {tab === 'schedule' && <ScheduleTab me={currentUser.id} />}
+        {tab === 'schedule' && <ScheduleCalendar me={currentUser.id} />}
         {tab === 'inventory' && <InventoryTab key={activeBrand} showToast={showToast} />}
       </div>
 
@@ -102,69 +104,6 @@ function AvailabilityTab() {
         ))}
       </div>
       <AvailabilityForm key={week} week={week} stickySubmit />
-    </div>
-  );
-}
-
-// ─── Schedule ────────────────────────────────────────────────────────────
-function ScheduleTab({ me }) {
-  const [week, setWeek] = useState(() => mondayOf(todayStr()));
-  const [data, setData] = useState(null);
-  const [err, setErr] = useState('');
-  useEffect(() => {
-    let cancelled = false;
-    api.getShiftWeek(week).then((r) => { if (!cancelled) { setData(r); setErr(''); } }).catch((e) => { if (!cancelled) setErr(e.message || 'Could not load the schedule.'); });
-    return () => { cancelled = true; };
-  }, [week]);
-  const loading = !data || data.week !== week;
-  const dates = useMemo(() => weekDays(week), [week]);
-  const today = todayStr();
-  const nameOf = (id) => data?.users?.find((u) => u.id === id)?.displayName || '—';
-  const shifts = data?.schedule?.shifts || [];
-  const mine = shifts.filter((s) => s.userId === me);
-  const myHours = mine.reduce((n, s) => n + hoursBetween(s.from, s.to), 0);
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-1">
-        <button type="button" onClick={() => setWeek(addDays(week, -7))} className="p-2 rounded-lg border border-gray-300 bg-white" aria-label="Previous week"><ChevronLeft className="w-4 h-4" /></button>
-        <button type="button" onClick={() => setWeek(mondayOf(todayStr()))} className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm">This week</button>
-        <button type="button" onClick={() => setWeek(addDays(week, 7))} className="p-2 rounded-lg border border-gray-300 bg-white" aria-label="Next week"><ChevronRight className="w-4 h-4" /></button>
-        <div className="ml-auto text-sm font-semibold text-gray-900">{weekLabel(week)}</div>
-      </div>
-      {err && <div className="flex items-center gap-2 bg-red-50 text-red-700 text-sm px-3 py-2 rounded-lg"><AlertCircle className="w-4 h-4 shrink-0" /> {err}</div>}
-      {loading && !err && <div className="flex items-center gap-2 text-sm text-gray-500 py-4"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div>}
-      {!loading && !data.schedule?.published && (
-        <div className="rounded-xl border border-gray-200 bg-white px-3 py-4 text-sm text-gray-600 text-center">{data.schedule?.hidden ? 'This week is still being planned.' : 'No schedule published for this week yet.'}</div>
-      )}
-      {!loading && data.schedule?.published && (
-        <>
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
-            <b>Your week:</b> {mine.length ? `${mine.length} shift${mine.length === 1 ? '' : 's'} · ${fmtHours(myHours)}` : 'no shifts'}
-          </div>
-          {dates.map((d) => {
-            const day = shifts.filter((s) => s.date === d).sort((a, b) => a.from.localeCompare(b.from));
-            return (
-              <div key={d} className="rounded-xl border border-gray-200 bg-white overflow-hidden">
-                <div className={`px-3 py-1.5 text-sm font-semibold flex items-center justify-between ${d === today ? 'bg-emerald-50 text-emerald-800' : 'bg-gray-50 text-gray-800'}`}>
-                  <span>{dayName(d)} {shortDate(d)}{d === today ? ' · today' : ''}</span>
-                  <span className="text-xs font-normal text-gray-500">{day.length ? `${new Set(day.map((s) => s.userId)).size} on` : 'nobody on'}</span>
-                </div>
-                {day.length > 0 && (
-                  <ul className="divide-y divide-gray-100">
-                    {day.map((s) => (
-                      <li key={s.id} className={`px-3 py-2 text-sm flex items-center gap-2 ${s.userId === me ? 'bg-emerald-50/60' : ''}`}>
-                        <span className={`font-medium ${s.userId === me ? 'text-emerald-900' : 'text-gray-900'}`}>{s.userId === me ? 'You' : nameOf(s.userId)}</span>
-                        <span className="text-gray-600 tabular-nums">{fmtRange(s.from, s.to)}</span>
-                        {s.label && <span className="text-xs text-gray-500 truncate">· {s.label}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            );
-          })}
-        </>
-      )}
     </div>
   );
 }

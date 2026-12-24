@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { Modal } from '../ui/Modal.jsx';
 import { AvailabilityModal } from './AvailabilityModal.jsx';
 import { DayPlanner } from './DayPlanner.jsx';
-import { mondayOf, todayStr, addDays, weekDays, dayName, shortDate, weekLabel, fmtRange, fmtHours, hoursBetween, dayHours, hourRuns, fmtRuns, DEFAULT_FROM, DEFAULT_TO } from './weekUtils.js';
+import { mondayOf, todayStr, addDays, weekDays, dayName, shortDate, weekLabel, fmtRange, fmtHours, hoursBetween, dayHours, hourRuns, fmtRuns, DEFAULT_FROM, DEFAULT_TO, shiftRoleOf } from './weekUtils.js';
 
 // Schedule tab (admins): one week at a time, planned BY THE HOUR. The
 // default view is one day as an hour grid (DayPlanner): a row per person,
@@ -79,7 +79,9 @@ export function ScheduleView({ currentUser, showToast }) {
     return { people: new Set(ds.map((s) => s.userId)).size, hours: ds.reduce((n, s) => n + hoursBetween(s.from, s.to), 0) };
   };
   const weekHours = shifts.reduce((n, s) => n + hoursBetween(s.from, s.to), 0);
-  const replied = users.filter((u) => avail[u.id]?.days && Object.keys(avail[u.id].days).length).length;
+  // Packers don't send availability (the admin plans their hours), so they aren't counted.
+  const asked = users.filter((u) => u.role !== 'packer');
+  const replied = asked.filter((u) => avail[u.id]?.days && Object.keys(avail[u.id].days).length).length;
 
   const change = (next) => { setShifts(next); setDirty(true); };
   const newId = () => `sh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -154,7 +156,7 @@ export function ScheduleView({ currentUser, showToast }) {
       {data && (
         <>
           <div className="flex items-center gap-3 text-xs text-gray-600 flex-wrap">
-            <span><b className="text-gray-900">{replied}</b> of {users.length} replied</span>
+            <span><b className="text-gray-900">{replied}</b> of {asked.length} replied</span>
             <span>·</span>
             <span><b className="text-gray-900">{shifts.length}</b> shift{shifts.length === 1 ? '' : 's'} · <b className="text-gray-900">{fmtHours(weekHours)}</b> planned</span>
             <span className="ml-auto">{view === 'day' ? 'Drag across the hours to plan a shift · tap a block to adjust it' : 'Click a cell to plan a shift'} · <span className="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-200 align-middle" /> yes · <span className="inline-block w-2.5 h-2.5 rounded-sm bg-amber-200 align-middle" /> maybe · <span className="inline-block w-2.5 h-2.5 rounded-sm bg-gray-200 align-middle" /> no</span>
@@ -213,7 +215,7 @@ export function ScheduleView({ currentUser, showToast }) {
                     <tr key={u.id} className="border-t border-gray-100 align-top">
                       <td className="px-3 py-2">
                         <div className="font-medium text-gray-900">{u.displayName}{u.id === currentUser?.id ? ' (you)' : ''}</div>
-                        <div className="text-xs text-gray-500">{u.role === 'admin' ? 'Admin' : 'Team member'}</div>
+                        <div className="text-xs text-gray-500">{shiftRoleOf(u.role).label}</div>
                         {ua?.note && <div className="text-xs text-amber-800 mt-1 italic" title={ua.note}>“{ua.note.length > 60 ? `${ua.note.slice(0, 60)}…` : ua.note}”</div>}
                       </td>
                       {dates.map((d) => {
@@ -294,7 +296,7 @@ function ShiftEditor({ user, date, availability, shifts, onChange, onClose }) {
         <div className={`text-sm rounded-lg px-3 py-2 border ${AVAIL_STYLE[!availability ? 'none' : dayHours(availability).length ? 'yes' : 'no']}`}>
           {availability
             ? <>{dayHours(availability).length ? <>Can work <b>{fmtRuns(dayHours(availability))}</b></> : <b>Not available</b>}{availability.note ? ` — ${availability.note}` : ''}</>
-            : 'No availability submitted for this day.'}
+            : (user?.role === 'packer' ? 'Packers don’t send availability — plan their hours here.' : 'No availability submitted for this day.')}
           {canUse && (
             <button type="button" onClick={() => { const runs = hourRuns(dayHours(availability)); setRows(runs.map(([from, to]) => ({ id: `sh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, userId: user.id, date, from, to, label: '', note: '' }))); }} className="ml-2 text-xs font-semibold underline">Use their hours</button>
           )}
