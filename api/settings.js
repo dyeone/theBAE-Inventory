@@ -1218,7 +1218,18 @@ const SHIFT_NOTE_MAX = 300;
 // Who is scheduled: admins and streamers. Packers aren't on the roster
 // (operator's split, 2026-10-04: the bench does shipping + acclimation; the
 // schedule and availability belong to the streamers).
-const SHIFT_ROSTER_ROLES = new Set(['admin', 'streamer']);
+// Who the admin can schedule (the roster) vs who sends weekly availability.
+// Packers are scheduled by the admin directly — the bench has no
+// availability form (operator 2026-12-23: "admin will schedule for streamer
+// and packer").
+const SHIFT_ROSTER_ROLES = new Set(['admin', 'streamer', 'packer']);
+const SHIFT_AVAIL_ROLES = new Set(['admin', 'streamer']);
+// The roster label: admin wins, then packer + streamer, streamer, packer.
+export function shiftRole(roles) {
+  if (roles.includes('admin')) return 'admin';
+  if (roles.includes('streamer') && roles.includes('packer')) return 'both';
+  return roles.includes('streamer') ? 'streamer' : 'packer';
+}
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -1256,7 +1267,7 @@ async function shiftRoster() {
   return (data || [])
     .map((u) => ({ id: u.id, displayName: u.displayName || u.username, roles: rolesOf(u) }))
     .filter((u) => u.roles.some((r) => SHIFT_ROSTER_ROLES.has(r)))
-    .map((u) => ({ id: u.id, displayName: u.displayName, role: u.roles.includes('admin') ? 'admin' : 'streamer' }));
+    .map((u) => ({ id: u.id, displayName: u.displayName, role: shiftRole(u.roles) }));
 }
 
 async function readWeekAvailability(week) {
@@ -1327,7 +1338,7 @@ function cleanShifts(input, week, roster) {
   return out;
 }
 
-async function handleShifts(action, req, res, user) {
+export async function handleShifts(action, req, res, user) {
   const isAdmin = user.role === 'admin';
   switch (action) {
     case 'shift-week': {
@@ -1341,7 +1352,7 @@ async function handleShifts(action, req, res, user) {
       const visiblePlan = isAdmin || plan.published ? plan : { weekStart: week, shifts: [], published: false, hidden: !!plan.shifts?.length };
       return res.status(200).json({
         week, days: weekDays(week), prevWeek: addWeeks(week, -1), nextWeek: addWeeks(week, 1),
-        users: roster.map((u) => (isAdmin ? u : { id: u.id, displayName: u.displayName })),
+        users: roster.map((u) => (isAdmin ? u : { id: u.id, displayName: u.displayName, role: u.role })),
         schedule: visiblePlan,
         availability: isAdmin ? avail : {},
         mine: avail[user.id] || null,
@@ -1351,7 +1362,7 @@ async function handleShifts(action, req, res, user) {
     }
     case 'shift-availability-save': {
       if (req.method !== 'POST') return methodNotAllowed(res, ['POST']);
-      if (!(user.roles || [user.role]).some((r) => SHIFT_ROSTER_ROLES.has(r))) { const e = new Error('Only streamers and admins have a shift availability'); e.status = 403; throw e; }
+      if (!(user.roles || [user.role]).some((r) => SHIFT_AVAIL_ROLES.has(r))) { const e = new Error('Only streamers and admins send shift availability'); e.status = 403; throw e; }
       const week = requireWeek(req.body?.week);
       const clean = cleanAvailability(req.body, week, new Date().toISOString());
       await writeSetting(`${SHIFT_AVAIL_NS}${week}:${user.id}`, clean, user);

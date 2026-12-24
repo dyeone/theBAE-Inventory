@@ -38,6 +38,7 @@ const RecentlyDeletedView = lazyNamed(() => import('./inventory/RecentlyDeletedV
 const UsersView = lazyNamed(() => import('./users/UsersView.jsx'), 'UsersView');
 const TasksView = lazyNamed(() => import('./tasks/TasksView.jsx'), 'TasksView');
 const ScheduleView = lazyNamed(() => import('./schedule/ScheduleView.jsx'), 'ScheduleView');
+const ScheduleCalendar = lazyNamed(() => import('./schedule/ScheduleCalendar.jsx'), 'ScheduleCalendar');
 const AcclimationView = lazyNamed(() => import('./acclimation/AcclimationView.jsx'), 'AcclimationView');
 const ForSaleView = lazyNamed(() => import('./forsale/ForSaleView.jsx'), 'ForSaleView');
 const StreamerView = lazyNamed(() => import('./streamer/StreamerView.jsx'), 'StreamerView');
@@ -1305,6 +1306,8 @@ function StaffOrAdminInventory() {
             onToggleTask={toggleTask}
             onOpenCalendar={() => setActiveTab('calendar')}
             currentUserId={currentUser.id}
+            isAdmin={isAdmin}
+            onOpenSchedule={isAdmin ? () => setActiveTab('schedule') : null}
           />
         )}
         {activeTab === 'schedule' && isAdmin && (
@@ -1330,6 +1333,10 @@ function StaffOrAdminInventory() {
             onToggleTask={toggleCareTask}
             isAdmin={isAdmin}
           />
+        )}
+        {activeTab === 'inventory' && isCeo && (
+          // The CEO's first page is Inventory: the team's week sits on top (foldable).
+          <ScheduleCalendar me={currentUser.id} collapsible storageKey="ceo-schedule-open" className="mb-4" />
         )}
         {activeTab === 'inventory' && (
           <InventoryView

@@ -89,7 +89,7 @@ export function DayPlanner({ date, users, availability, shifts, onCreate, onEdit
               <div className="px-3 py-2 min-w-0">
                 <div className="font-medium text-gray-900 truncate">{u.displayName}{u.id === currentUserId ? ' (you)' : ''}</div>
                 <div className="text-xs text-gray-500 truncate">
-                  {!a ? 'No reply' : offered.length ? `Can work ${fmtRuns(offered)}` : 'Not available'}
+                  {!a ? (u.role === 'packer' ? 'Packer' : 'No reply') : offered.length ? `Can work ${fmtRuns(offered)}` : 'Not available'}
                   {hours ? ` · ${fmtHours(hours)} planned` : ''}
                 </div>
                 {a?.note && <div className="text-[11px] text-amber-800 italic truncate" title={a.note}>“{a.note}”</div>}

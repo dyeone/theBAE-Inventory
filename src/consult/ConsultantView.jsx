@@ -2,6 +2,7 @@ import { useContext, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, LogOut, ClipboardList, Check, Loader2, Search, ChevronRight, Tag, Radio, Boxes, ChevronDown } from 'lucide-react';
 import { api } from '../api.js';
 import { AuthContext } from '../AuthContext.js';
+import { ScheduleCalendar } from '../schedule/ScheduleCalendar.jsx';
 import { LiveReport } from '../sales/LiveReport.jsx';
 import MarketPrice, { MarketStatus } from '../market/MarketPrice.jsx';
 
@@ -87,6 +88,9 @@ export function ConsultantView({ onLogout }) {
       )}
 
       <div className="flex-1 w-full max-w-md mx-auto px-3 py-3 pb-28">
+        {tab === 'orders' && !openPo && (
+          <ScheduleCalendar me={currentUser.id} collapsible storageKey="consultant-schedule-open" className="mb-3" />
+        )}
         {tab === 'orders' && (
           <OrdersTab
             openPo={openPo} setOpenPo={setOpenPo}

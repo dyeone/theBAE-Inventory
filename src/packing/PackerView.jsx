@@ -3,6 +3,7 @@ import { AcclimationPane } from '../acclimation/AcclimationPane.jsx';
 import { LogOut, Package, ScanLine, Check, ArrowLeft, AlertCircle, Camera, Truck, Ruler, ChevronRight, Loader2, PackageCheck, Smartphone, X, Search, Clock, Printer, Tag, Thermometer, StickyNote, Snowflake, PackageOpen, Receipt, Store, Leaf, FileText, Sprout, Radio} from 'lucide-react';
 import { api } from '../api.js';
 import { AuthContext } from '../AuthContext.js';
+import { ScheduleCalendar } from '../schedule/ScheduleCalendar.jsx';
 import { getRealtimeClient, REALTIME_CONFIGURED } from '../supabaseRealtime.js';
 import { shortBoxCode, normalizeBoxCode, normalizeSku, isBoxCode } from '../labels/boxCode.js';
 import { findBySaleCode } from '../forsale/saleCode.js';
@@ -1613,6 +1614,8 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
             onOpen={goToBox}
             header={(
               <div className="max-w-5xl mx-auto space-y-2 mb-3">
+                {/* The team's week (the admin plans it) — foldable so the boxes come first. */}
+                <ScheduleCalendar me={currentUser?.id} collapsible storageKey="bench-schedule-open" />
                 {/* Acclimation — scan plants or TCs into acclimation. Always offered:
                     it isn't tied to any order or box. */}
                 <button
