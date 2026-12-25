@@ -11,13 +11,23 @@ import { findBySaleCode } from './saleCode.js';
 // the tab) goes through them one by one for photos, video and price.
 // target: the list they join — 'palmstreet', or 'website' (an admin adding
 // on the Website tab: they go straight onto the website).
-export function AddPlantsSheet({ items, target = 'palmstreet', onAdd, onClose, showToast }) {
+// The camera keeps going: after each tag it reopens for the next one (the
+// scanner itself is one-shot — see CameraScanner) with the last result in a
+// strip on top, until the person taps its X. startScanning (the tab's
+// "Scan plants" button) opens it straight away on a phone/tablet; on a
+// desktop the box is focused for the bench scanner instead.
+const isTouch = () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+const REOPEN_MS = 450;
+export function AddPlantsSheet({ items, target = 'palmstreet', startScanning = false, onAdd, onClose, showToast }) {
   const toWeb = target === 'website';
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState([]);       // ids, newest first
-  const [camera, setCamera] = useState(false);
+  const [camera, setCamera] = useState(() => startScanning && isTouch());
+  const [last, setLast] = useState(null);         // { tone: ok|info|error, text } — the last scan
   const [busy, setBusy] = useState(false);
   const inputRef = useRef(null);
+  const reopenRef = useRef(0);
+  useEffect(() => () => clearTimeout(reopenRef.current), []);
 
   const byId = useMemo(() => new Map((items || []).map((i) => [i.id, i])), [items]);
 
@@ -26,22 +36,28 @@ export function AddPlantsSheet({ items, target = 'palmstreet', onAdd, onClose, s
   // the keyboard over the sheet.
   useEffect(() => {
     if (camera) return;
-    const touch = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    if (!touch) inputRef.current?.focus();
+    if (!isTouch()) inputRef.current?.focus();
   }, [camera]);
 
   // Why a plant can't be picked, or '' when it can.
   const blocker = (i) => {
-    if (!isForSale(i)) return i.shipmentBoxId ? 'in a shipping box' : `is ${i.status}`;
-    if (i.salePool) return 'already in For Sale';
+    if (!isForSale(i)) return i.shipmentBoxId ? 'is in a shipping box' : `is ${i.status}`;
+    if (i.salePool) {
+      const onWeb = i.salePool === 'shopify';
+      if (onWeb === toWeb) return toWeb ? 'is already on the website' : 'is already on the Palmstreet list';
+      return onWeb ? 'is on the Website list — move it from there' : 'is on the Palmstreet list — move it from there';
+    }
     return '';
   };
 
+  // Pick one plant → the result line ({ tone, text }).
   const pick = (i) => {
     const why = blocker(i);
-    if (why) { showToast(`${i.saleCode || i.sku} ${why}`, 'error'); return false; }
+    if (why) return { tone: 'error', text: `${i.saleCode || i.sku} ${why}` };
+    const n = picked.length + (picked.includes(i.id) ? 0 : 1);
+    if (picked.includes(i.id)) return { tone: 'info', text: `${i.sku} is already picked · ${n} picked` };
     setPicked((p) => (p.includes(i.id) ? p : [i.id, ...p]));
-    return true;
+    return { tone: 'ok', text: `✓ ${i.sku}${i.name ? ` ${i.name}` : ''} · ${n} picked` };
   };
 
   const matches = useMemo(() => {
@@ -54,19 +70,34 @@ export function AddPlantsSheet({ items, target = 'palmstreet', onAdd, onClose, s
       .slice(0, 60);
   }, [items, q]);
 
-  // A scan / Enter: exact SKU or plant code first, else the only search hit.
-  const resolve = (raw) => {
+  // A scan / Enter: exact SKU or plant code first, else (typed only — never
+  // for a camera read) the only search hit.
+  const resolve = (raw, { fromCamera = false } = {}) => {
     const s = String(raw || '').trim();
     if (!s) return;
     const lower = s.toLowerCase();
     const hit = (items || []).find((i) => !i.deletedAt && String(i.sku || '').toLowerCase() === lower)
       || findBySaleCode(items, s);
-    if (hit) {
-      if (pick(hit)) { showToast(`Picked ${hit.sku}`); setQ(''); }
-      return;
-    }
-    if (matches.length === 1) { if (pick(matches[0])) setQ(''); return; }
-    showToast(`No plant "${s}"`, 'error');
+    const several = !hit && !fromCamera && matches.length > 1;
+    const r = hit ? pick(hit)
+      : (!fromCamera && matches.length === 1) ? pick(matches[0])
+      : several ? { tone: 'info', text: `${matches.length} plants match "${s}" — tap the one you want` }
+      : { tone: 'error', text: `No plant "${s}"` };
+    setLast(r);
+    if (fromCamera) return;
+    // Picked → clear the box. Otherwise leave the text selected: the bench
+    // scanner's next read replaces it instead of running onto the end.
+    if (r.tone !== 'error' && !several) setQ('');
+    else requestAnimationFrame(() => inputRef.current?.select());
+  };
+  const onCameraScan = (text) => {
+    resolve(text, { fromCamera: true });
+    clearTimeout(reopenRef.current);
+    reopenRef.current = setTimeout(() => setCamera(true), REOPEN_MS);
+  };
+  const tapRow = (i) => {
+    const r = pick(i);
+    if (r.tone === 'error') showToast(r.text, 'error');
   };
 
 
@@ -100,12 +131,18 @@ export function AddPlantsSheet({ items, target = 'palmstreet', onAdd, onClose, s
             />
           </div>
           <button
-            type="button" onClick={() => setCamera(true)}
+            type="button" onClick={() => { setLast(null); setCamera(true); }}
             className="px-3 rounded-lg bg-gray-900 text-white flex items-center gap-1.5 text-sm font-semibold"
           >
-            <Camera className="w-4 h-4" /> Scan
+            <Camera className="w-4 h-4" /> Camera
           </button>
         </div>
+
+        {last && (
+          <div role="status" className={`text-sm font-medium rounded-lg px-3 py-2 ${last.tone === 'error' ? 'bg-red-50 text-red-800' : last.tone === 'ok' ? 'bg-emerald-50 text-emerald-900' : 'bg-gray-100 text-gray-700'}`}>
+            {last.text}
+          </div>
+        )}
 
         {matches.length > 0 && (
           <div className="border border-gray-200 rounded-lg divide-y divide-gray-100 max-h-64 overflow-y-auto">
@@ -115,7 +152,7 @@ export function AddPlantsSheet({ items, target = 'palmstreet', onAdd, onClose, s
               return (
                 <button
                   key={i.id} type="button" disabled={!!why}
-                  onClick={() => (on ? setPicked((p) => p.filter((x) => x !== i.id)) : pick(i))}
+                  onClick={() => (on ? setPicked((p) => p.filter((x) => x !== i.id)) : tapRow(i))}
                   className={`w-full flex items-center gap-2 px-3 py-2 text-left ${on ? 'bg-emerald-50' : ''} disabled:opacity-50`}
                 >
                   <input type="checkbox" readOnly checked={on} disabled={!!why} className="shrink-0" />
@@ -123,7 +160,7 @@ export function AddPlantsSheet({ items, target = 'palmstreet', onAdd, onClose, s
                   <div className="min-w-0 flex-1">
                     <div className="text-sm text-gray-900 truncate">{i.name}</div>
                     <div className="text-[11px] text-gray-500 truncate">
-                      <span className="font-mono">{i.sku}</span>{why ? ` · ${why}` : ` · ${money(i.listingPrice)}`}
+                      <span className="font-mono">{i.sku}</span>{why ? ` · ${why.replace(/^is /, '')}` : ` · ${money(i.listingPrice)}`}
                     </div>
                   </div>
                 </button>
@@ -134,7 +171,7 @@ export function AddPlantsSheet({ items, target = 'palmstreet', onAdd, onClose, s
 
         <div>
           <div className="text-xs font-semibold text-gray-600 mb-1">
-            {pickedItems.length ? `${pickedItems.length} picked` : 'Nothing picked yet — scan tags or search above.'}
+            {pickedItems.length ? `${pickedItems.length} picked` : 'Nothing picked yet — scan tags (the camera keeps going until you close it) or search above.'}
           </div>
           {pickedItems.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
@@ -172,7 +209,10 @@ export function AddPlantsSheet({ items, target = 'palmstreet', onAdd, onClose, s
       </div>
       {camera && (
         <CameraScanner
-          onScan={(text) => { setCamera(false); resolve(text); }}
+          title={`Scan plant tags · ${picked.length} picked`}
+          status={last}
+          hint="Point at a tag — the camera opens again for the next one. Tap X when you're done."
+          onScan={onCameraScan}
           onClose={() => setCamera(false)}
         />
       )}
