@@ -34,7 +34,12 @@ DECODE_HINTS.set(DecodeHintType.TRY_HARDER, true);
 // per-scan state-sync complexity (stale closures, debounce timing,
 // auto-close UX) that was misbehaving on iPhones.
 
-export function CameraScanner({ onScan, onClose }) {
+// Optional, for callers that scan several in a row (For Sale "Scan plants"
+// reopens the scanner after each read): `title` replaces "Scan a barcode",
+// `status` = { tone: 'ok' | 'error' | 'info', text } shows the last result
+// in a strip under the header so it isn't hidden behind the camera, `hint`
+// replaces the "closes after one scan" line.
+export function CameraScanner({ onScan, onClose, title = null, status = null, hint = null }) {
   const videoRef = useRef(null);
   const readerRef = useRef(null);
   const controlsRef = useRef(null);
@@ -317,8 +322,8 @@ export function CameraScanner({ onScan, onClose }) {
       <div className="flex items-center gap-2 px-3 py-3 pt-safe text-white bg-black/60">
         <Camera className="w-5 h-5" />
         <div className="flex-1 text-sm font-medium">
-          Scan a barcode
-          {scans > 0 && <span className="text-xs text-white/60 ml-2">· {scans} read</span>}
+          {title || 'Scan a barcode'}
+          {!title && scans > 0 && <span className="text-xs text-white/60 ml-2">· {scans} read</span>}
         </div>
         {torchSupported && (
           <button
@@ -351,6 +356,14 @@ export function CameraScanner({ onScan, onClose }) {
           <X className="w-5 h-5" />
         </button>
       </div>
+      {status?.text && (
+        <div
+          role="status"
+          className={`px-3 py-2 text-sm font-semibold text-center ${status.tone === 'error' ? 'bg-red-600 text-white' : status.tone === 'ok' ? 'bg-emerald-600 text-white' : 'bg-white/15 text-white'}`}
+        >
+          {status.text}
+        </div>
+      )}
       <div className="flex-1 relative bg-black overflow-hidden">
         {/* Own video element — we control its lifecycle, not a wrapper lib. */}
         <video
@@ -460,7 +473,7 @@ export function CameraScanner({ onScan, onClose }) {
         </form>
       ) : (
         <div className="px-4 py-3 pb-safe text-center text-xs text-white/70 bg-black/60">
-          Point at the barcode. Camera closes after one scan.
+          {hint || 'Point at the barcode. Camera closes after one scan.'}
           <div className="mt-1 text-white/50">
             Tap <Keyboard className="w-3 h-3 inline -mt-0.5" /> to type instead
             {torchSupported && <>, <Flashlight className="w-3 h-3 inline -mt-0.5" /> for hard-to-read labels</>}.

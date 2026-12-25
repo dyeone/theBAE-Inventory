@@ -172,7 +172,7 @@ export function SellerIntakeModal({ seller = null, sale, destination = '', selle
         <div className="flex items-center gap-2 text-xs text-gray-500 bg-emerald-50/60 rounded-lg px-3 py-2">
           <Sprout className="w-4 h-4 text-emerald-600 flex-shrink-0" />
           {destination ? (
-            <>New plants are created in the inventory with auto-assigned SKUs, go straight to {destination} and each get a code for their tag. For plants already in the inventory, use &ldquo;From inventory&rdquo;.</>
+            <>New plants are created in the inventory with auto-assigned SKUs, go straight to {destination} and each get a code for their tag. For plants already in the inventory, use &ldquo;Scan plants&rdquo;.</>
           ) : isOwn ? (
             <>New plants are created in our inventory with auto-assigned SKUs and staged straight into this event.</>
           ) : (

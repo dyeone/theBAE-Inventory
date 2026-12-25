@@ -583,10 +583,10 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                 </button>
                 <button
                   type="button" onClick={() => setAdding(true)} disabled={unmigrated}
-                  title="Scan or search plants already in the inventory"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-600 text-emerald-700 active:bg-emerald-50 text-sm font-semibold disabled:opacity-40"
+                  title={`Scan the tags of plants already in the inventory to add them to ${tab === 'website' ? 'the website' : 'Palmstreet'} (or search by SKU / name)`}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gray-900 active:bg-gray-700 text-white text-sm font-semibold disabled:opacity-40"
                 >
-                  <ScanLine className="w-4 h-4" /> From inventory
+                  <ScanLine className="w-4 h-4" /> Scan plants
                 </button>
               </>
             )}
@@ -764,10 +764,10 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
             <div className="text-center text-sm text-gray-400 bg-white border border-dashed border-gray-200 rounded-2xl py-10 px-4">
               {tabItems.length ? 'Nothing matches.'
                 : tab === 'website'
-                  ? (canWebsite ? 'Nothing on the website yet — tap New plants or From inventory, or select plants on the Palmstreet tab and tap Move to website.'
+                  ? (canWebsite ? 'Nothing on the website yet — tap New plants or Scan plants, or select plants on the Palmstreet tab and tap Move to website.'
                     : 'Nothing on the website yet. An admin puts plants there.')
-                  : inPool.length ? 'Every plant is on the website — tap New plants or From inventory to bring more in.'
-                    : `For Sale is empty — tap New plants to create some, or From inventory to scan ones you already have. Codes start at ${nextLetter}1.`}
+                  : inPool.length ? 'Every plant is on the website — tap New plants or Scan plants to bring more in.'
+                    : `For Sale is empty — tap New plants to create some, or Scan plants to scan ones you already have. Codes start at ${nextLetter}1.`}
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
@@ -799,7 +799,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
       )}
 
       {adding && (
-        <AddPlantsSheet items={items} target={addTo} onAdd={addToPool} onClose={() => setAdding(false)} showToast={showToast} />
+        <AddPlantsSheet items={items} target={addTo} startScanning onAdd={addToPool} onClose={() => setAdding(false)} showToast={showToast} />
       )}
       {creating && (
         <SellerIntakeModal
