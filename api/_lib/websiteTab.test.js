@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, mock, test } from 'node:test';
 
-// The Website list's tabs on the server: pool-set puts plants in one, and no
-// other save can change it (websiteTab.js, pool.js poolSet, POST /api/items).
+// The Website list's Anthurium tabs on the server: pool-set puts anthuriums in
+// one, and no other save can change it (websiteTab.js, pool.js poolSet, POST
+// /api/items).
 let db;
 let hooks;   // { beforeUpdate(row, patch) } — another screen saving in between
 let failRead;
@@ -65,7 +66,7 @@ mocks.push(mock.module(new URL('./shopify.js', import.meta.url), {
   },
 }));
 const { default: handler } = await import('../items.js');
-const { WEBSITE_TABS } = await import('./websiteTab.js');
+const { ANTHURIUM_TABS, isAnthurium } = await import('./websiteTab.js');
 const client = await import('../../src/forsale/websiteTabs.js');
 after(() => mocks.forEach((m) => m.restore()));
 
@@ -77,7 +78,7 @@ const call = async (body, user = admin) => {
 };
 const row = (id) => db.inventory_items.find((r) => r.id === id);
 const plant = (id, over = {}) => ({
-  id, sku: `B-ANT-${id}`, name: `Plant ${id}`, brandId: 'bae', status: 'available', deletedAt: null, shipmentBoxId: null,
+  id, sku: `B-ANT-${id}`, variety: 'Anthurium', name: `Plant ${id}`, brandId: 'bae', status: 'available', deletedAt: null, shipmentBoxId: null,
   salePool: null, saleCode: null, poolAddedAt: null, listingDetails: null, modifiedAt: '2026-12-25T20:00:00.000+00:00', shopify: null, ...over,
 });
 
@@ -95,7 +96,18 @@ beforeEach(() => {
 });
 
 test('the app and the server know the same tabs', () => {
-  assert.deepEqual(client.WEBSITE_TABS.map((t) => t.id), WEBSITE_TABS);
+  assert.deepEqual(client.ANTHURIUM_TABS.map((t) => t.id), ANTHURIUM_TABS);
+  for (const variety of ['Anthurium', ' anthurium', 'Begonia', 'Alocasia', '', null]) assert.equal(isAnthurium({ variety }), client.isAnthurium({ variety }), String(variety));
+});
+
+test('other types of plant scanned along join the website with no tab stored, codes still in scan order', async () => {
+  db.inventory_items.push(plant('8', { variety: 'Begonia', listingDetails: { title: 'Rex' } }));
+  const r = await call({ action: 'pool-set', itemIds: ['1', '8', '2'], pool: 'shopify', websiteTab: 'equator' });
+  assert.deepEqual(r.skipped, []);
+  assert.deepEqual(row('8').listingDetails, { title: 'Rex' });
+  assert.equal(row('8').salePool, 'shopify');
+  assert.deepEqual([row('1').listingDetails.websiteTab, row('2').listingDetails.websiteTab], ['equator', 'equator']);
+  assert.deepEqual([row('1').saleCode, row('8').saleCode, row('2').saleCode], ['C8', 'C9', 'C10']);
 });
 
 test('plants scanned into a tab join the website there, coded in scan order', async () => {

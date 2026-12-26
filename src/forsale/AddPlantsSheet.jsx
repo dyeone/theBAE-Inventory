@@ -4,7 +4,6 @@ import { Modal } from '../ui/Modal.jsx';
 import { CameraScanner } from '../packing/CameraScanner.jsx';
 import { isForSale, money } from './pools.js';
 import { findBySaleCode } from './saleCode.js';
-import { websiteTab } from './websiteTabs.js';
 
 // Step 1 of adding plants: scan their tags (camera or the bench scanner) or
 // search by SKU / name, collect a list, add them to the pool in one go —
@@ -12,9 +11,11 @@ import { websiteTab } from './websiteTabs.js';
 // the tab) goes through them one by one for photos, video and price.
 // target: the list they join — 'palmstreet', or 'website' (an admin adding
 // on the Website tab: they go straight onto the website). webTab: the tab of
-// that list they go in ({ id, label } — websiteTabs.js); a plant that's on the
-// website in another tab moves here when it's scanned. null = no tab open, and
-// tabOf(item) says which one a plant is in (null for a brand without them).
+// that list that's open (websiteTabs.js), null = none; tabOf(item): the one a
+// plant is in, or would go in (null for a brand without them). With one of
+// the Anthurium tabs open, anthuriums go in it — ones on the website in
+// another of them move here when they're scanned. Another type of plant still
+// joins the website, in its own tab, and the sheet says so.
 // The camera keeps going: after each tag it reopens for the next one (the
 // scanner itself is one-shot — see CameraScanner) with the last result in a
 // strip on top, until the person taps its X. startScanning (the tab's
@@ -44,8 +45,14 @@ export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, ta
     if (!isTouch()) inputRef.current?.focus();
   }, [camera]);
 
-  // The other Website tab a plant would move here from ('' = it isn't).
-  const movesFrom = (i) => (webTab && i.salePool === 'shopify' && tabOf(i) !== webTab.id ? websiteTab(tabOf(i)).label : '');
+  // The other Anthurium tab a plant would move here from ('' = it isn't).
+  const movesFrom = (i) => {
+    if (!webTab?.sub || i.salePool !== 'shopify') return '';
+    const at = tabOf(i);
+    return at.plant === webTab.plant && at.sub !== webTab.sub ? at.label : '';
+  };
+  // Another type of plant than the open tab's: where it goes ('' = in here).
+  const goesTo = (i) => (webTab && tabOf(i).plant !== webTab.plant ? tabOf(i).label : '');
 
   // Why a plant can't be picked, or '' when it can.
   const blocker = (i) => {
@@ -53,8 +60,7 @@ export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, ta
     if (i.salePool) {
       const onWeb = i.salePool === 'shopify';
       if (movesFrom(i)) return '';
-      if (onWeb && webTab) return `is already in ${webTab.label}`;
-      if (onWeb === toWeb) return toWeb ? `is already on the website${tabOf ? ` (${websiteTab(tabOf(i)).label})` : ''}` : 'is already on the Palmstreet list';
+      if (onWeb === toWeb) return toWeb ? `is already on the website${tabOf ? ` (${tabOf(i).label})` : ''}` : 'is already on the Palmstreet list';
       return onWeb ? 'is on the Website list — move it from there' : 'is on the Palmstreet list — move it from there';
     }
     return '';
@@ -68,7 +74,8 @@ export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, ta
     if (picked.includes(i.id)) return { tone: 'info', text: `${i.sku} is already picked · ${n} picked` };
     setPicked((p) => (p.includes(i.id) ? p : [i.id, ...p]));
     const from = movesFrom(i);
-    return { tone: 'ok', text: `✓ ${i.sku}${i.name ? ` ${i.name}` : ''}${from ? ` · moves here from ${from}` : ''} · ${n} picked` };
+    const to = goesTo(i);
+    return { tone: 'ok', text: `✓ ${i.sku}${i.name ? ` ${i.name}` : ''}${from ? ` · moves here from ${from}` : to ? ` · goes in ${to}` : ''} · ${n} picked` };
   };
 
   const matches = useMemo(() => {
@@ -126,6 +133,8 @@ export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, ta
   const pickedItems = picked.map((id) => byId.get(id)).filter(Boolean);
   // Nothing but moves from other Website tabs: no codes, tags or photos to do.
   const onlyMoves = pickedItems.length > 0 && pickedItems.every((i) => !!movesFrom(i));
+  // Other types of plant among them, by the tab they go in: Map label → count.
+  const elsewhere = pickedItems.map(goesTo).filter(Boolean).reduce((m, to) => m.set(to, (m.get(to) || 0) + 1), new Map());
 
   return (
     <Modal title={`Add plants to ${place}${webTab ? ' (website)' : ''}`} onClose={onClose} size="lg">
@@ -173,7 +182,7 @@ export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, ta
                   <div className="min-w-0 flex-1">
                     <div className="text-sm text-gray-900 truncate">{i.name}</div>
                     <div className="text-[11px] text-gray-500 truncate">
-                      <span className="font-mono">{i.sku}</span>{why ? ` · ${why.replace(/^is /, '')}` : ` · ${money(i.listingPrice)}`}{movesFrom(i) ? ` · in ${movesFrom(i)} now` : ''}
+                      <span className="font-mono">{i.sku}</span>{why ? ` · ${why.replace(/^is /, '')}` : ` · ${money(i.listingPrice)}`}{movesFrom(i) ? ` · in ${movesFrom(i)} now` : !why && goesTo(i) ? ` · goes in ${goesTo(i)}` : ''}
                     </div>
                   </div>
                 </button>
@@ -200,12 +209,18 @@ export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, ta
           )}
         </div>
 
+        {elsewhere.size > 0 && (
+          <p className="text-xs text-gray-700 bg-gray-100 rounded-lg px-3 py-2">
+            Goes in another tab (not {webTab.label.split(' › ')[0]}): <b>{[...elsewhere].map(([to, n]) => `${to} ${n}`).join(' · ')}</b>
+          </p>
+        )}
+
         <button
           type="button" onClick={() => add(!onlyMoves)} disabled={!!busy || !pickedItems.length}
           className="w-full py-3 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white font-semibold disabled:opacity-40 flex items-center justify-center gap-2"
         >
           {(busy === 'media' || (busy && onlyMoves)) && <Loader2 className="w-4 h-4 animate-spin" />}
-          {onlyMoves ? `Move ${pickedItems.length} to ${place}` : <>Add {pickedItems.length || ''} to {place} · next: photos &amp; video</>}
+          {onlyMoves ? `Move ${pickedItems.length} to ${place}` : <>Add {pickedItems.length || ''} to {elsewhere.size ? 'the website' : place} · next: photos &amp; video</>}
           <ChevronRight className="w-4 h-4" />
         </button>
         {onlyMoves ? (

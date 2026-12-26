@@ -1,19 +1,22 @@
-// The For Sale tab's Website list has its own tabs (BAE: Equator, Florain,
-// Sunny Spot, Other species — src/forsale/websiteTabs.js, which also sorts
-// the plants nobody placed by hand). A plant's tab, once picked, rides in
+// The For Sale tab's Website list has its own tabs (BAE —
+// src/forsale/websiteTabs.js). The top row is the type of plant, read off its
+// variety: nothing to store. Under Anthurium are Equator, Florain, Sunny Spot
+// and Others; those can be picked by hand, and the pick rides in
 // listingDetails.websiteTab: no migration, and it isn't part of the Shopify
 // listing. pool-set is the only thing that writes it.
 import { supabase } from './supabase.js';
 
-// Keep in step with src/forsale/websiteTabs.js.
-export const WEBSITE_TABS = ['equator', 'florain', 'sunnyspot', 'other'];
+// Keep both in step with src/forsale/websiteTabs.js.
+export const ANTHURIUM_TABS = ['equator', 'florain', 'sunnyspot', 'other'];
+export const isAnthurium = (row) => /^\s*anthurium/i.test(row?.variety || '');
 
 const plain = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
 const fail = (status, message) => { const e = new Error(message); e.status = status; return e; };
 
-// Put these plants (full rows) in a tab, keeping the rest of their listing
-// details — the listing name, the CEO's check. Each write is guarded on the
-// row as read: a name or a check saved in between is read again, not lost.
+// Put the anthuriums among these plants (full rows) in a tab — the other
+// types have none to pick — keeping the rest of their listing details: the
+// listing name, the CEO's check. Each write is guarded on the row as read: a
+// name or a check saved in between is read again, not lost.
 export async function writeWebsiteTab(brandId, rows, tab, user) {
   const put = async (row) => {
     let r = row;
@@ -35,12 +38,13 @@ export async function writeWebsiteTab(brandId, rows, tab, user) {
     }
     throw fail(409, `${r.sku || 'A plant'} is being changed on another screen — try again`);
   };
-  for (let k = 0; k < rows.length; k += 10) await Promise.all(rows.slice(k, k + 10).map(put));
+  const mine = rows.filter(isAnthurium);
+  for (let k = 0; k < mine.length; k += 10) await Promise.all(mine.slice(k, k + 10).map(put));
 }
 
 // The generic save (POST /api/items) sends whole rows from the client's copy,
 // and a copy from before the plant was put in its tab would drop it — the
-// plant would quietly fall back to Other species. So a save never changes the
+// plant would quietly fall back to Others. So a save never changes the
 // tab: what's stored goes back in, and a stale one is taken out. Changes the
 // rows in place; if the stored tabs can't be read they're left as sent.
 export async function keepWebsiteTabs(brandId, updates) {

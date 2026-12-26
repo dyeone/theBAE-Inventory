@@ -1,41 +1,88 @@
-// The Website list's own tabs (2026-12-25, operator: "for sale tab, under
-// website, add new tab as Equator, Florain, sunnyspot, other species"). BAE
-// only. They sort the list in this app; a plant's listing on the store is the
-// same whichever tab it's in.
+// The Website list's own tabs in the For Sale tab (BAE only). They sort the
+// list in this app; a plant's listing on the store is the same whichever tab
+// it's in. Two rows (2026-12-25, operator: "should be anthurium, begonia,
+// philodendron, monstera, under anthurium there will be equator, florain,
+// sunnyspot and others"):
 //
-// A plant put in a tab by hand stays there (listingDetails.websiteTab, which
-// only pool-set writes — api/_lib/websiteTab.js). The rest sort themselves by
-// where they came from: the supplier on the plant (`source`, from its
-// purchase order) or its consignment seller. Anything that's from none of the
-// three is in Other species, so every website plant is in exactly one tab.
+// PLANT_TABS — the type of plant, read off its variety, so nobody picks it.
+// Types without a tab of their own (Alocasia, Hoya …) are in Other plants,
+// which only shows while something's in it.
+//
+// ANTHURIUM_TABS — under Anthurium, by where the plant came from. One put in
+// a tab by hand stays there (listingDetails.websiteTab, which only pool-set
+// writes — api/_lib/websiteTab.js). The rest sort themselves by the supplier
+// on the plant (`source`, from its purchase order) or its consignment seller;
+// anything from none of the three is in Others.
+//
+// So every website plant is in exactly one place.
 import { details } from './bulkEdit.js';
 
-// ids: keep in step with WEBSITE_TABS in api/_lib/websiteTab.js.
-export const WEBSITE_TABS = [
+export const PLANT_TABS = [
+  { id: 'anthurium', label: 'Anthurium' },
+  { id: 'begonia', label: 'Begonia' },
+  { id: 'philodendron', label: 'Philodendron' },
+  { id: 'monstera', label: 'Monstera' },
+  { id: 'rest', label: 'Other plants' },
+];
+// ids: keep in step with ANTHURIUM_TABS in api/_lib/websiteTab.js.
+export const ANTHURIUM_TABS = [
   { id: 'equator', label: 'Equator', from: /\bequator/i },
   { id: 'florain', label: 'Florain', from: /\bflor(ai|ia)n\b/i },   // its orders are spelled both ways
   { id: 'sunnyspot', label: 'Sunny Spot', from: /\bsunny\s*spot\b/i },
-  { id: 'other', label: 'Other species' },
+  { id: 'other', label: 'Others' },
 ];
-export const websiteTab = (id) => WEBSITE_TABS.find((t) => t.id === id) || null;
+const pick = (tabs, id) => tabs.find((t) => t.id === id) || null;
 
-// The tab a plant is in. sellerById: Map of the brand's consignment sellers.
-export function websiteTabOf(item, sellerById) {
-  const byHand = websiteTab(details(item).websiteTab);
+export function plantTabOf(item) {
+  const type = String(item?.variety || '').trim().toLowerCase();
+  return PLANT_TABS.find((t) => type.startsWith(t.id))?.id || 'rest';
+}
+export const isAnthurium = (item) => plantTabOf(item) === 'anthurium';
+
+function anthuriumTabOf(item, sellerById) {
+  const byHand = pick(ANTHURIUM_TABS, details(item).websiteTab);
   if (byHand) return byHand.id;
   const from = [item?.source, sellerById?.get(item?.sellerId)?.name].map((s) => String(s || ''));
-  return WEBSITE_TABS.find((t) => t.from && from.some((s) => t.from.test(s)))?.id || 'other';
+  return ANTHURIUM_TABS.find((t) => t.from && from.some((s) => t.from.test(s)))?.id || 'other';
 }
 
-// How many of these plants each tab has: Map id → count.
+// A tab: { plant, sub, label }. sub is null for a type without tabs under it,
+// and for Anthurium's own All. null = no such tab (the whole list).
+export function websiteTab(plantId, subId = null) {
+  const plant = pick(PLANT_TABS, plantId);
+  if (!plant) return null;
+  const sub = plant.id === 'anthurium' ? pick(ANTHURIUM_TABS, subId) : null;
+  return { plant: plant.id, sub: sub?.id || null, label: sub ? `${plant.label} › ${sub.label}` : plant.label };
+}
+
+// The tab a plant is in. sellerById: Map of the brand's consignment sellers.
+export const websiteTabOf = (item, sellerById) =>
+  websiteTab(plantTabOf(item), isAnthurium(item) ? anthuriumTabOf(item, sellerById) : null);
+
+// Does this plant show while that tab is open (null = the whole list)?
+export const isInTab = (item, tab, sellerById) =>
+  !tab || (plantTabOf(item) === tab.plant && (!tab.sub || anthuriumTabOf(item, sellerById) === tab.sub));
+
+// How many of these plants each tab has, both rows: Map id → count.
 export function websiteTabCounts(items, sellerById) {
-  const n = new Map(WEBSITE_TABS.map((t) => [t.id, 0]));
-  for (const i of items || []) { const id = websiteTabOf(i, sellerById); n.set(id, n.get(id) + 1); }
+  const n = new Map([...PLANT_TABS, ...ANTHURIUM_TABS].map((t) => [t.id, 0]));
+  const add = (id) => n.set(id, n.get(id) + 1);
+  for (const i of items || []) {
+    const at = websiteTabOf(i, sellerById);
+    add(at.plant);
+    if (at.sub) add(at.sub);
+  }
   return n;
 }
 
-// "Florain 6 · Other species 44" — the tabs these plants are in, in tab order.
+const list = (tabs, n, sep) => tabs.filter((t) => n.get(t.id)).map((t) => `${t.label} ${n.get(t.id)}`).join(sep);
+
+// "Florain 6 · Others 44" — where the anthuriums among these plants go.
+export const anthuriumSummary = (items, sellerById) => list(ANTHURIUM_TABS, websiteTabCounts(items, sellerById), ' · ');
+
+// "Anthurium › Florain 6, Others 44 · Begonia 2" — where all of them go.
 export function websiteTabSummary(items, sellerById) {
   const n = websiteTabCounts(items, sellerById);
-  return WEBSITE_TABS.filter((t) => n.get(t.id)).map((t) => `${t.label} ${n.get(t.id)}`).join(' · ');
+  const anthurium = list(ANTHURIUM_TABS, n, ', ');
+  return [anthurium && `Anthurium › ${anthurium}`, list(PLANT_TABS.slice(1), n, ' · ')].filter(Boolean).join(' · ');
 }

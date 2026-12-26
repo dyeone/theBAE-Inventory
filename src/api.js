@@ -164,7 +164,8 @@ export const api = {
   // For Sale tab (api/_lib/pool.js + shopify.js). pool: 'palmstreet' |
   // 'shopify' | null (out of the tab). Joining a pool mints the plant's code.
   poolStatus: () => request('/items?action=pool-status'),
-  // websiteTab (with pool 'shopify'): the tab of the Website list they go in.
+  // websiteTab (with pool 'shopify'): the Anthurium tab of the Website list
+  // the anthuriums among them go in.
   poolSet: ({ itemIds, pool, websiteTab }) =>
     request('/items', { method: 'POST', body: { action: 'pool-set', itemIds, pool, websiteTab } }),
   // Pool plants still on the old random codes ("KM42") get A1-style ones.

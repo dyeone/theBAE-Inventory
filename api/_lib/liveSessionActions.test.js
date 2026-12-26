@@ -66,7 +66,10 @@ const call = async (action, { method = 'POST', body = {}, query = {}, brand = 'b
 };
 const setting = (id) => db.app_settings.find((r) => r.id === id)?.data;
 const sale = (id) => db.sales.find((s) => s.id === id);
-const scan = (id, extra = {}) => ({ id, at: new Date().toISOString(), sku: `G-ALO-${id}`, itemId: `item-${id}`, name: `Plant ${id}`, mode: 'auction', price: 9, state: 'queued', ...extra });
+// A scan keeps the moment it was scanned when it's saved again (LiveScanModal's
+// scannedAt): here a second apart, in the order of their ids.
+const SCANNED = Date.now() - 200_000;
+const scan = (id, extra = {}) => ({ id, at: new Date(SCANNED + id.charCodeAt(0) * 1000).toISOString(), sku: `G-ALO-${id}`, itemId: `item-${id}`, name: `Plant ${id}`, mode: 'auction', price: 9, state: 'queued', ...extra });
 
 beforeEach(() => { db = { sales: [], app_settings: [], inventory_items: [] }; idSeq = 0; });
 

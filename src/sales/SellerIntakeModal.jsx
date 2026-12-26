@@ -21,7 +21,9 @@ import { nextSkuForCode, nextSkuForSeller } from '../constants.js';
 // codes them, so labels print from there (with the code), and whose plants
 // they are is picked here (onSellerChange) — a seller who isn't on the list
 // yet can be added right there (onSellerAdded). onIntake gets { media } — go on
-// to their photos or not.
+// to their photos or not. destination can also be a function of the varieties
+// in the rows: on the Website list the type of plant decides the tab a new
+// plant lands in. startVariety: the variety rows start on (that tab's).
 //
 // We deliberately reuse the normal item shape (type:'plant', status:'available')
 // rather than the 0032 'consigned' status: that status means WE handed a plant
@@ -49,12 +51,13 @@ const NEW_SELLER = '__new';
 // One add at a time into For Sale: each plant's code is its own write.
 const MAX_FOR_SALE = 100;
 
-export function SellerIntakeModal({ seller = null, sale, destination = '', sellers = [], onSellerChange, onSellerAdded, onReloadSellers, varieties = [], existingItems = [], isBae = false, onIntake, onClose, showToast }) {
+export function SellerIntakeModal({ seller = null, sale, destination: goesTo = '', startVariety = '', sellers = [], onSellerChange, onSellerAdded, onReloadSellers, varieties = [], existingItems = [], isBae = false, onIntake, onClose, showToast }) {
   const isOwn = !seller;
   const defPct = seller?.defaultCommissionPct ?? '';
   // BAE sells anthuriums — every row starts on the Anthurium variety (the
   // dropdown stays editable). Folia's mixed catalog keeps the explicit pick.
-  const defaultVarietyId = isBae
+  const startOn = startVariety && varieties.find(v => (v.name || '').trim().toLowerCase() === startVariety.toLowerCase());
+  const defaultVarietyId = startOn ? startOn.id : isBae
     ? (varieties.find(v => (v.code || '').toUpperCase() === 'ANT')
         ?? varieties.find(v => /^anthurium/i.test(v.name || '')))?.id ?? ''
     : '';
@@ -71,6 +74,7 @@ export function SellerIntakeModal({ seller = null, sale, destination = '', selle
   const removeRow = (key) => setRows(rs => (rs.length > 1 ? rs.filter(r => r.key !== key) : rs));
 
   const varietyById = new Map(varieties.map(v => [v.id, v]));
+  const destination = typeof goesTo === 'function' ? goesTo(rows.map(r => varietyById.get(r.varietyId)?.name).filter(Boolean)) : goesTo;
   const skuPreview = (row) => {
     const v = varietyById.get(row.varietyId);
     if (!v?.code) return '—';
