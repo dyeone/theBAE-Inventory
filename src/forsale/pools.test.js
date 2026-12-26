@@ -28,10 +28,10 @@ test('one that is not ready, or is in a live, cannot be confirmed', () => {
   assert.equal(shopifyBadge(plant(), new Set(), false).confirm, undefined);
 });
 
-test('"Push all" says what goes, what does not, and what is not on screen', () => {
-  assert.equal(pushAllQuestion([plant()]), 'Push 1 plant to the website? Buyers see it right away.\n\n1 new');
+test('"Make all live" says what goes, what does not, and what is not on screen', () => {
+  assert.equal(pushAllQuestion([plant()]), 'Make 1 plant live on the website? Buyers see it right away.\n\n1 new');
   const q = pushAllQuestion([plant(), plant({ shopify: up }), plant()], { waiting: 1, elsewhere: 4 });
-  assert.match(q, /Push 3 plants/);
+  assert.match(q, /Make 3 plants live/);
   assert.match(q, /2 new · 1 already live, with changes/);
   assert.match(q, /1 plant not ready/);
   assert.match(q, /4 more are ready on other tabs/);

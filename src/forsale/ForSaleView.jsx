@@ -99,7 +99,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const [syncing, setSyncing] = useState(false);
   const [justAdded, setJustAdded] = useState([]);
   const [justVerb, setJustVerb] = useState('Added');   // what the print prompt says happened
-  const [pushing, setPushing] = useState(null);         // { done, total } while "Push all" runs
+  const [pushing, setPushing] = useState(null);         // { done, total } while "Make all live" runs
   const [publishing, setPublishing] = useState(null);   // { picked: ids | null } while confirming for the website
   const [renumbering, setRenumbering] = useState(false);
   const [walk, setWalk] = useState(null);   // plant ids going through photos & video
@@ -679,11 +679,11 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                   className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg bg-emerald-600 active:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-70"
                 >
                   {pushing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
-                  {pushing ? `Pushing… ${pushing.done} of ${pushing.total} live` : `Push all to website (${toPublish.length})`}
+                  {pushing ? `Making live… ${pushing.done} of ${pushing.total}` : `Make all live (${toPublish.length})`}
                 </button>
                 {!pushing && (
                   <button
-                    type="button" onClick={() => { stopSelecting(); setPublishing({ picked: null }); }} title="Look at each plant and tick the ones to push"
+                    type="button" onClick={() => { stopSelecting(); setPublishing({ picked: null }); }} title="Look at each plant and tick the ones to make live"
                     className="inline-flex items-center justify-center px-3 py-2.5 sm:py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100"
                   >
                     Choose
