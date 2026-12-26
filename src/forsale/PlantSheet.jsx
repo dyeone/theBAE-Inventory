@@ -397,12 +397,14 @@ export function PlantSheet({
           <div className="text-xs font-semibold text-gray-600 mb-1">Name <span className="font-normal text-gray-400">· on the tag and in every listing</span></div>
           <div className="flex gap-2">
             {nameInput}
-            <button
-              type="button" onClick={saveName} disabled={nameBusy || !nameDirty || !name.trim()}
-              className="px-4 rounded-lg bg-emerald-600 text-white text-sm font-semibold disabled:opacity-40"
-            >
-              {nameBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save'}
-            </button>
+            {(nameDirty || nameBusy) && (
+              <button
+                type="button" onClick={saveName} disabled={nameBusy || !name.trim()}
+                className="px-5 rounded-lg bg-emerald-600 active:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-40"
+              >
+                {nameBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -410,12 +412,14 @@ export function PlantSheet({
           <div className="text-xs font-semibold text-gray-600 mb-1">Price</div>
           <div className="flex gap-2">
             {priceInput}
-            <button
-              type="button" onClick={savePrice} disabled={priceBusy || !priceDirty}
-              className="px-4 rounded-lg bg-emerald-600 text-white text-sm font-semibold disabled:opacity-40"
-            >
-              {priceBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save'}
-            </button>
+            {(priceDirty || priceBusy) && (
+              <button
+                type="button" onClick={savePrice} disabled={priceBusy}
+                className="px-5 rounded-lg bg-emerald-600 active:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-40"
+              >
+                {priceBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save'}
+              </button>
+            )}
           </div>
         </div>
 

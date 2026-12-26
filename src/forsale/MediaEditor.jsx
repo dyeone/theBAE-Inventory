@@ -3,6 +3,7 @@ import { Camera, ImagePlus, Video, Loader2, Star, Trash2 } from 'lucide-react';
 import { deletePlantPhoto, makeCoverPhoto, deletePlantVideo, clearPlantMedia, isImageFile, isVideoFile } from './media.js';
 import { MAX_PHOTOS, MAX_VIDEOS, photosOf, photoIdOf, videosOf } from './pools.js';
 import { isUp } from './publish.js';
+import { SaveMediaButton } from './SaveMediaButton.jsx';
 
 // Editors on screen, newest last: a file drop goes to the newest one only.
 const onScreen = [];
@@ -238,9 +239,9 @@ export function MediaEditor({ item, uploads, showToast, onMerged, onChanged }) {
               ) : (
                 <button
                   type="button" disabled={!!videoBusy} onClick={() => removeVideo(url)} aria-label="Delete this video"
-                  className="absolute top-1.5 right-1.5 p-1.5 rounded-full bg-black/70 text-white disabled:opacity-50"
+                  className="absolute top-1.5 right-1.5 p-2.5 sm:p-1.5 rounded-full bg-black/70 text-white disabled:opacity-50"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                 </button>
               )}
             </div>
@@ -254,7 +255,7 @@ export function MediaEditor({ item, uploads, showToast, onMerged, onChanged }) {
           {!videosFull && (
             <button
               type="button" onClick={() => videoRef.current?.click()}
-              className={`aspect-[3/4] rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-1 text-gray-700 active:bg-gray-100 ${
+              className={`${videos.length || videoJobs.length ? 'aspect-[3/4]' : 'col-span-full h-20'} rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-1 text-gray-700 active:bg-gray-100 ${
                 dragging ? 'border-gray-500 bg-gray-100 ring-4 ring-gray-200' : 'border-gray-300 bg-gray-50'
               }`}
             >
@@ -270,13 +271,16 @@ export function MediaEditor({ item, uploads, showToast, onMerged, onChanged }) {
       </div>
 
       {(photos.length > 0 || videos.length > 0) && (
-        <button
-          type="button" onClick={clearAll} disabled={clearing || mine.length > 0 || !!videoBusy}
-          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-red-200 text-red-700 text-sm font-semibold active:bg-red-50 disabled:opacity-50"
-        >
-          {clearing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-          {clearing ? 'Clearing…' : mine.some((j) => j.kind !== 'op') ? 'Clear all — wait for the uploads' : 'Clear all photos & videos'}
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <SaveMediaButton item={item} showToast={showToast} />
+          <button
+            type="button" onClick={clearAll} disabled={clearing || mine.length > 0 || !!videoBusy}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-3 rounded-xl border border-red-200 text-red-700 text-sm font-semibold active:bg-red-50 disabled:opacity-50"
+          >
+            {clearing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+            {clearing ? 'Clearing…' : mine.some((j) => j.kind !== 'op') ? 'Uploading…' : 'Clear all'}
+          </button>
+        </div>
       )}
     </div>
   );
