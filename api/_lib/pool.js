@@ -13,7 +13,7 @@
 import { supabase, seesCosts, runsForSale, hasRole } from './supabase.js';
 import { fetchAllById } from './fetchAll.js';
 import { CODE_LETTERS, SERIES_MAX, parseSeriesCode, seriesCode, nextSeries, seriesMax } from './saleCode.js';
-import { shopifyConfig, shopifyPublicState, reconcileShopify, pullShopifyOrders, dismissShopifyProblems, eventHolds } from './shopify.js';
+import { shopifyConfig, shopifyPublicState, reconcileShopify, pullShopifyOrders, dismissShopifyProblems, eventHolds, holdingSaleIds, desiredListing, photosOf, videosOf } from './shopify.js';
 import { refreshPhotoUrls } from './itemPhotos.js';
 import { ANTHURIUM_TABS, writeWebsiteTab } from './websiteTab.js';
 
@@ -233,9 +233,10 @@ export async function poolRenumber(req, res, user, brandId) {
 //        websiteTab? }
 // Put plants into the pool (coding them on the way in), push them to the
 // website ('shopify') or take them off it ('palmstreet'), or take them out
-// of For Sale (null). Shopify listings follow right away when the store is
-// connected (best effort — a failure is stored on the plant and retried by
-// the next sync). websiteTab, with 'shopify' only: the Anthurium tab of the
+// of For Sale (null). 'shopify' only puts them on the Website list: nothing
+// shows on the store until it's confirmed (pool-publish). One taken off comes
+// down right away (best effort — a failure is stored on the plant and retried
+// by the next sync). websiteTab, with 'shopify' only: the Anthurium tab of the
 // Website list they go in (websiteTab.js), their Brand on the store — ones
 // already on the website just move to it; without it they sort themselves. The other types of plant in
 // the call aren't touched by it.
@@ -332,8 +333,9 @@ export async function poolSet(req, res, user, brandId) {
     if (!webOk) for (const id of out) if (!got.has(id) && byId.get(id)?.salePool) skipped.push({ id, sku: byId.get(id).sku, reason: 'changed under you — reload' });
   }
 
-  // Shopify follows: anything that entered or left the Shopify pool, or moved
-  // between the Website list's tabs (its Brand there changes).
+  // Shopify follows: one that left the Shopify pool comes down; one that's up
+  // and moved between the Website list's tabs (its Brand there changes) is
+  // marked as having changes to confirm.
   let shopify = null;
   const touched = changed.filter((id) => pool === 'shopify' || byId.get(id)?.salePool === 'shopify');
   if (touched.length && shopifyConfig(brandId)) {
@@ -343,10 +345,56 @@ export async function poolSet(req, res, user, brandId) {
   return res.status(200).json({ items: items.map(stripCosts(user)), skipped, shopify });
 }
 
-// POST { action: 'pool-sync', itemIds?, force?, ordersOnly? } — Shopify both
-// ways: new paid orders mark their plants sold and open a box to ship;
-// listings are brought in line with the plants (price, photo, video, sold,
-// paused). Any brand member (the packer screen calls it too); throttled
+// POST { action: 'pool-publish', plants: [{ id, name, price, photos, videos }] }
+// The one way onto the website (operator, 2026-12-25: "everything need to be
+// manually confirmed then be live on website"): an admin confirmed these
+// plants, so their listings go up — or, already up, get the plant's changes.
+// Each comes with what the person was looking at (listing name, price, how
+// many photos and videos); one that's different by now isn't published but
+// sent back to be looked at again. Works in time-boxed batches: `remaining`
+// ids still have to go.
+export async function poolPublish(req, res, user, brandId) {
+  if (!runsWebsite(user)) throw fail(403, 'Only an admin can put plants live on the website');
+  if (!shopifyConfig(brandId)) throw fail(409, 'The website (Shopify) isn\'t connected for this brand yet');
+  const list = Array.isArray(req.body?.plants) ? req.body.plants : [];
+  const seen = new Map(list.filter((p) => p && typeof p.id === 'string').map((p) => [p.id, p]));
+  const ids = idList([...seen.keys()]);
+  const rows = await rowsById(brandId, ids);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const holding = await holdingSaleIds(brandId);
+  const tidy = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+  const skipped = [];
+  const ok = [];
+  for (const id of ids) {
+    const r = byId.get(id);
+    if (!r) { skipped.push({ id, reason: 'not found' }); continue; }
+    const { want, reason } = desiredListing(r, holding);
+    const p = seen.get(id);
+    if (r.salePool !== 'shopify') skipped.push({ id, sku: r.sku, reason: 'isn\'t on the Website list' });
+    else if (want !== 'active') skipped.push({ id, sku: r.sku, reason: /^(needs|plant is)/.test(reason) ? reason.replace(/^plant /, '') : `is ${reason}` });
+    else if (tidy(p.name) !== (tidy(r.listingDetails?.title) || tidy(r.name)) || Number(p.price) !== Number(r.listingPrice)
+      || p.photos !== photosOf(r).length || p.videos !== videosOf(r).length) {
+      skipped.push({ id, sku: r.sku, reason: 'was changed on another screen — check it and confirm again' });
+    } else ok.push(id);
+  }
+  let out = null;
+  if (ok.length) out = await reconcileShopify(brandId, { itemIds: ok, user, budgetMs: 35000, publish: true });
+  // One that sold or went into a live while this ran came down instead.
+  if (out && !out.busy) {
+    const told = new Set([...out.publishedIds, ...out.remainingIds, ...out.errors.map((e) => e.id)]);
+    for (const id of ok) if (!told.has(id)) skipped.push({ id, sku: byId.get(id).sku, reason: 'was changed on another screen — check it and confirm again' });
+  }
+  const items = await rowsById(brandId, ids);
+  return res.status(200).json({
+    items: items.map(stripCosts(user)), skipped, live: out?.publishedIds || [], errors: out?.errors || [],
+    busy: !!out?.busy, remaining: out?.busy ? ok : out?.remainingIds || [],
+  });
+}
+
+// POST { action: 'pool-sync', itemIds?, force?, ordersOnly? } — new paid
+// Shopify orders mark their plants sold and open a box to ship; listings of
+// plants that sold, went into a live or left the Website list come down.
+// Nothing goes up or changes on the store here: that's pool-publish. Any brand member (the packer screen calls it too); throttled
 // server-side. ordersOnly: just the orders (the Shipping tab's button).
 export async function poolSync(req, res, user, brandId) {
   if (!shopifyConfig(brandId)) return res.status(200).json({ configured: false });

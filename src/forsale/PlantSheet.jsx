@@ -7,6 +7,7 @@ import { IN_POOL, ON_WEBSITE, onWebsite, shopifyBadge, money, openEvents, isWebs
 import { bulkChanges, draftOf, listingName, readPrice } from './bulkEdit.js';
 import { confirmation, confirmRow } from './confirm.js';
 import { EventChoices } from './EventChoices.jsx';
+import { isUp } from './publish.js';
 import { WebsiteTabChoices } from './WebsiteTabChoices.jsx';
 import { canGoLive } from '../sales/liveStatus.js';
 
@@ -20,13 +21,15 @@ const TONE_TEXT = { ok: 'text-green-700', wait: 'text-gray-600', warn: 'text-amb
 // webTab: the Website list's tab it's in (websiteTabs.js); null = not on the
 // website, or a brand without them. The type of plant decides it; under
 // Anthurium an admin can pick.
+// onPublish([item]): put it on the website as it stands — the admin's
+// confirmation, the only way anything goes up or changes there.
 // labels: { species, brand } its listing on the store carries; null with webTab.
 // notesOn: migration 0055 is in (staffNote exists).
 // review: the CEO's version (2026-12-18) — confirm the name, the price and the
 // sale event, then on to the next plant: { by, left, hasNext, onNext }. null =
 // the admin's version.
 export function PlantSheet({
-  item, sales, openSaleIds, pausedSaleIds, shopifyConnected, canWebsite, webTab = null, labels = null, notesOn, showToast, uploads,
+  item, sales, openSaleIds, onPublish, pausedSaleIds, shopifyConnected, canWebsite, webTab = null, labels = null, notesOn, showToast, uploads,
   review, onClose, onMerged, onSyncShopify, onPrintLabel, onSetPool, onEventAssign, onEventUnassign,
 }) {
   const [name, setName] = useState(listingName(item));
@@ -37,6 +40,7 @@ export function PlantSheet({
   const [noteBusy, setNoteBusy] = useState(false);
   const savedNote = useRef(item.staffNote || '');
   const [poolBusy, setPoolBusy] = useState(false);
+  const [liveBusy, setLiveBusy] = useState(false);
   const [tabBusy, setTabBusy] = useState(null);   // the Anthurium tab being saved
   const [eventBusy, setEventBusy] = useState(null);
   const [noEvent, setNoEvent] = useState(false);   // "No event" tapped on a plant that's in none
@@ -168,8 +172,17 @@ export function PlantSheet({
     }
   };
 
+  const goLive = async () => {
+    setLiveBusy(true);
+    try { await onPublish([item]); } finally { setLiveBusy(false); }
+  };
+
   const priceDirty = price !== '' && Number(price) !== Number(item.listingPrice);
   const nameDirty = name.replace(/\s+/g, ' ').trim() !== listingName(item);
+
+  const uploading = uploads.jobs.some((j) => j.itemId === item.id);
+  // Why it can't be confirmed for the website this second.
+  const notYet = nameDirty || priceDirty ? 'Save the name and price first.' : uploading ? 'Photos or videos are still uploading.' : '';
 
   // The boxes, in the order each role works in (see the return below).
   const noteBlock = (
@@ -215,13 +228,23 @@ export function PlantSheet({
       )}
       {!canWebsite ? (
         <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
-          {web ? `On the website${webTab ? `, in ${webTab.label}` : ''}.` : 'Not on the website.'} <span className="text-gray-500">Only an admin can {web ? 'take it off' : 'push it there'}.</span>
+          {web ? `On the Website list${webTab ? `, in ${webTab.label}` : ''}.` : 'Not on the Website list.'} <span className="text-gray-500">Only an admin can {web ? 'put it live or take it off' : 'put it there'}.</span>
         </p>
       ) : web ? (
         <div className="space-y-2">
-          {webTab?.sub && <WebsiteTabChoices value={webTab.sub} busy={tabBusy} disabled={poolBusy} onPick={pickTab} />}
+          {webTab?.sub && <WebsiteTabChoices value={webTab.sub} busy={tabBusy} disabled={poolBusy || liveBusy} onPick={pickTab} />}
+          {badge?.confirm && (
+            <button
+              type="button" disabled={liveBusy || poolBusy || !!tabBusy || !!notYet} onClick={goLive}
+              className="w-full flex items-center justify-center gap-1.5 py-3 rounded-lg bg-emerald-600 active:bg-emerald-700 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              {liveBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
+              {liveBusy ? 'Putting it on the website…' : isUp(item) ? 'Confirm — update it on the website' : 'Confirm — put it live on the website'}
+            </button>
+          )}
+          {badge?.confirm && notYet && <p className="text-xs text-amber-700">{notYet}</p>}
           <button
-            type="button" disabled={poolBusy || !!tabBusy} onClick={() => setPool(IN_POOL)}
+            type="button" disabled={poolBusy || liveBusy || !!tabBusy} onClick={() => setPool(IN_POOL)}
             className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg border-2 border-gray-200 text-sm font-semibold text-gray-700 active:bg-gray-50 disabled:opacity-50"
           >
             {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />} Take off website — move to Palmstreet
@@ -232,16 +255,16 @@ export function PlantSheet({
           type="button" disabled={poolBusy} onClick={() => setPool(ON_WEBSITE)}
           className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-emerald-600 active:bg-emerald-700 text-sm font-semibold text-white disabled:opacity-50"
         >
-          {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />} Move to website
+          {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />} Move to the Website list
         </button>
       )}
       {badge && (
         <div className={`mt-2 text-xs ${TONE_TEXT[badge.tone]} flex items-start gap-2`}>
-          <span className="font-semibold shrink-0">On the website: {badge.label}.</span>
+          <span className="font-semibold shrink-0">{badge.label}.</span>
           <span className="flex-1">{badge.detail}</span>
           {shopifyConnected && (
             <button type="button" onClick={() => onSyncShopify([item.id])} className="shrink-0 inline-flex items-center gap-1 text-gray-600 underline">
-              <RefreshCw className="w-3 h-3" /> Sync
+              <RefreshCw className="w-3 h-3" /> Check
             </button>
           )}
         </div>
@@ -251,7 +274,7 @@ export function PlantSheet({
   const eventHints = (
     <>
       {openEvent && isWebsiteSale(openEvent) && !web && (
-        <p className="mt-1.5 text-xs text-indigo-700">In a website sale — {canWebsite ? 'move it to the website above' : 'an admin needs to move it to the website'} so it's listed there.</p>
+        <p className="mt-1.5 text-xs text-indigo-700">In a website sale — {canWebsite ? 'move it to the Website list above and confirm it' : 'an admin needs to put it on the website'} so it's listed there.</p>
       )}
       {openEvent && !isWebsiteSale(openEvent) && web && (
         <p className="mt-1.5 text-xs text-amber-700">Hidden on the website while it's in {openEvent.name}.</p>

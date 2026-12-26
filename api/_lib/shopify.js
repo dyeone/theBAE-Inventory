@@ -2,11 +2,19 @@
 //
 // Each plant in the pool is a one-off product: quantity 1, its photos (cover
 // first) and its video, its price, its SKU, and its short code in the title
-// so the packer can find the pot. The plants are the source of truth; reconcile()
-// brings the store in line with them:
-//   in the pool, for sale, priced, photographed  → ACTIVE, 1 in stock
+// so the packer can find the pot.
+//
+// NOTHING GOES UP BY ITSELF (operator, 2026-12-25: "everything need to be
+// manually confirmed then be live on website, nothing can be automatically
+// synced"). Putting a listing up, changing one that's up, and putting one back
+// up all need reconcileShopify({ publish: true }) for plants a person just
+// confirmed (pool-publish, pool.js) — no other caller may pass it. Any other
+// run only takes listings down, and notes on the ones that are up whether the
+// plant has changed since (shopify.pending). Taking down stays automatic: a
+// plant sold elsewhere must not sell here too.
+//   in the pool, for sale, priced, photographed  → once confirmed: ACTIVE, 1 in stock
 //   in the pool but sitting in an open sale event, or missing price/photo,
-//   or taken out of the pool                     → DRAFT (kept, re-activates)
+//   or taken out of the pool                     → DRAFT (kept; back up once confirmed again)
 //   previously published theBAE plants sold / shipped → ACTIVE, 0 in stock
 //   trashed / retired / boxed but unsold        → 0 in stock, ARCHIVED
 // pullOrders() goes the other way: a paid Shopify order marks its plants sold
@@ -728,7 +736,10 @@ export async function queueShopifyRetire(brandId, sh, user) {
 // first (a plant sold elsewhere must leave the store before anything else
 // is tried), then pauses, then listings. Stops when the time budget runs
 // out or Shopify itself is failing; `remaining` = still to do.
-export async function reconcileShopify(brandId, { itemIds = null, user = null, budgetMs = 30000, stockOnly = false } = {}) {
+// publish: a person confirmed exactly these itemIds — put them up / update
+// them. Without it nothing goes up or changes on the store (see the top).
+export async function reconcileShopify(brandId, { itemIds = null, user = null, budgetMs = 30000, stockOnly = false, publish = false } = {}) {
+  if (publish && !(itemIds && itemIds.length)) throw fail(400, 'Only plants picked by a person can be published');
   const cfg = shopifyConfig(brandId);
   if (!cfg) return { configured: false };
   const owner = await acquireLock(brandId, budgetMs + 60000);
@@ -736,10 +747,11 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
   const started = Date.now();
   const fullPass = !(itemIds && itemIds.length);
   const changedIds = [];
+  const publishedIds = [];
+  const remainingIds = [];
   const errors = [];
   let processed = 0;
   let remaining = 0;
-  let deferred = 0;
   let streak = 0;   // consecutive connection-wide failures
   const outOfTime = () => Date.now() - started > budgetMs || streak >= 3;
   const state = await loadState(brandId);
@@ -768,10 +780,9 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
     // some channel", and applyActive asks again (failing per plant).
     const channels = stockOnly ? null : await salesChannels(cfg, state).catch(() => null);
 
-    // Species and brand: BAE's listings, whenever listings are synced (the
-    // scheduled stock pass leaves them alone). Without the sellers a brand
-    // could come out wrong, so then they wait for the next sync; without the
-    // store's fields the tags still go.
+    // Species and brand: they go up with a confirmed listing (BAE). Without
+    // the sellers a brand could come out wrong, so then they're left; without
+    // the store's fields the tags still go.
     const labelNotes = new Set();
     let labelsOf = null;
     if (brandId === 'bae' && !stockOnly) {
@@ -780,9 +791,9 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
         const sellerById = new Map((sellers || []).map((s) => [s.id, s]));
         const fields = await labelFields(cfg, state).catch((e) => {
           labelNotes.add(`Couldn't look up the Species and Brand fields — ${e.message}`);
-          return state.labelFields || {};
+          return state.labelFields || (publish ? {} : null);
         });
-        labelsOf = (item) => labelsFor(item, sellerById, fields);
+        if (fields) labelsOf = (item) => labelsFor(item, sellerById, fields);
       }
     }
 
@@ -809,6 +820,16 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
       else if (want === 'sold-out') needs = true; // also correct external cancellation restocks
       else if (want === 'paused') needs = listed && sh.status !== 'DRAFT' && sh.status !== 'ARCHIVED';
       else needs = listed && sh.status !== 'ARCHIVED';
+      if (want === 'active' && !publish) {
+        // Up, and the plant has changed since (or changed back): say so.
+        const pending = needs && sh.status === 'ACTIVE' && sh.qty === 1;
+        if (pending !== !!sh.pending) {
+          if (pending) sh.pending = true; else delete sh.pending;
+          if (await writeItemShopify(brandId, item.id, sh)) changedIds.push(item.id);
+        }
+        continue;
+      }
+      if (publish && want === 'active' && !needs) publishedIds.push(item.id);
       if (needs) plan.push({ item, sh, want, reason });
     }
     plan.sort((a, b) => (rank(a) - rank(b)) || (Number(recentFail(a.sh)) - Number(recentFail(b.sh)))
@@ -823,6 +844,7 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
       return intent;
     };
     const takeDown = async (sh, want, itemId) => {
+      delete sh.pending;
       if (want === 'sold-out') await applySoldOut(cfg, state, sh, async () => {
         const intent = await currentIntent(itemId);
         if (intent.want !== 'sold-out') throw Object.assign(fail(409, 'Plant changed during sold-out sync'), { listingIntent: intent });
@@ -837,17 +859,14 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
     for (const entry of plan) {
       const { item, sh } = entry;
       let { want, reason } = entry;
-      // A listing that failed in the last 10 minutes waits for its own
-      // retry (asking for the plant by id) instead of eating every full pass.
-      if (fullPass && want === 'active' && recentFail(sh)) { deferred += 1; continue; }
-      if (outOfTime()) { remaining += 1; continue; }
+      if (outOfTime()) { remaining += 1; remainingIds.push(item.id); continue; }
       processed += 1;
       let createdHere = false;
       try {
         // A plant can sell after this batch was planned, including while a
         // preceding plant uploads media. Re-check before doing any work.
         ({ want, reason } = await currentIntent(item.id));
-        if (stockOnly && want === 'active') continue;
+        if (!publish && want === 'active') continue;
         if (want === 'active') {
           if (!sh.productId) {
             Object.assign(sh, await createListing(cfg, state, item));
@@ -911,21 +930,19 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
         sh.errorAt = new Date().toISOString();
         errors.push({ id: item.id, sku: item.sku, error: sh.error });
       }
-      // Last, and on its own: a listing that's up (or shows as sold out) stays
-      // as it is if its species and brand don't take — they're tried again.
-      if (labelsOf && sh.productId && sh.status === 'ACTIVE' && !sh.error && (want === 'active' || want === 'sold-out')) {
-        const labels = labelsOf(item);
-        labels.notes.forEach((n) => labelNotes.add(n));
-        if (labelsBehind(sh, labels)) {
+      // Last, and on its own: a listing that's up stays up if its species and
+      // brand don't take — confirming it again tries them again.
+      if (publish && want === 'active' && sh.status === 'ACTIVE' && !sh.error) {
+        const labels = labelsOf?.(item);
+        if (labels && labelsBehind(sh, labels)) {
           try { await applyLabels(cfg, sh, labels); } catch (e) {
             if (e.global) streak += 1;
-            const msg = String(e.message || e).slice(0, 300);
-            if (want === 'active') {
-              sh.error = msg; sh.errorAt = new Date().toISOString();
-              errors.push({ id: item.id, sku: item.sku, error: msg });
-            } else labelNotes.add(msg);
+            sh.error = String(e.message || e).slice(0, 300);
+            sh.errorAt = new Date().toISOString();
+            errors.push({ id: item.id, sku: item.sku, error: sh.error });
           }
         }
+        if (!sh.error) { delete sh.pending; publishedIds.push(item.id); }
       }
       if (await writeItemShopify(brandId, item.id, sh)) changedIds.push(item.id);
       else if (createdHere || sh.productId) await queueShopifyRetire(brandId, sh, user).catch(() => {});
@@ -947,7 +964,7 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
   } finally {
     await releaseLock(brandId, owner);
   }
-  return { configured: true, processed, remaining, deferred, changedIds, errors: errors.slice(0, 20) };
+  return { configured: true, processed, remaining, remainingIds, changedIds, publishedIds, errors: publish ? errors : errors.slice(0, 20) };
 }
 
 // Take a listing down for good (the plant moved to another brand or is

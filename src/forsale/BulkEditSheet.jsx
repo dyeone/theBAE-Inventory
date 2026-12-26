@@ -9,8 +9,8 @@ const CHUNK = 50;
 
 // Select plants → Edit: price, listing name and team note for each, in one
 // list (src/forsale/bulkEdit.js). "Set every price" fills the price boxes;
-// nothing saves until Save. Website plants' listings follow on the server
-// (api/items.js followShopify) and onSaved asks for a quick sync too.
+// nothing saves until Save. A website plant's listing keeps what was last
+// confirmed; the server marks it as changed (onSaved asks for that at once).
 // onClose(true) after everything saved; onClose() when closed without.
 export function BulkEditSheet({ items, notesOn, showToast, onMerged, onSaved, onClose }) {
   const [drafts, setDrafts] = useState(() => new Map(items.map((i) => [i.id, draftOf(i)])));
@@ -140,7 +140,7 @@ export function BulkEditSheet({ items, notesOn, showToast, onMerged, onSaved, on
               : rows.length ? `Save ${rows.length} change${rows.length === 1 ? '' : 's'}` : 'No changes yet'}
           </button>
           <p className="text-[11px] text-gray-500 text-center">
-            Price and name go to the listings (website and Palmstreet CSV). The team note is never shown to buyers.
+            Price and name are for the listings (website and Palmstreet CSV); on the website they change once you confirm. The team note is never shown to buyers.
           </p>
         </div>
       </div>

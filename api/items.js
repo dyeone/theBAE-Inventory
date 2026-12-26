@@ -6,7 +6,7 @@ import { feedSince, readItemFeed, itemHousekeeping } from './_lib/itemFeed.js';
 import { settleSyntheticSkus } from './_lib/syntheticSkus.js';
 import { isOpenLine, isLinkablePlant, linkPatches } from './_lib/linkLine.js';
 import { ACCLIMATE_FROM, acclimateScan } from './_lib/acclimate.js';
-import { poolStatus, poolSet, poolRenumber, poolSync, eventAssign, eventUnassign, mediaCleanup, followShopify } from './_lib/pool.js';
+import { poolStatus, poolSet, poolRenumber, poolPublish, poolSync, eventAssign, eventUnassign, mediaCleanup, followShopify } from './_lib/pool.js';
 import { retireShopifyListing } from './_lib/shopify.js';
 import { keepWebsiteTabs } from './_lib/websiteTab.js';
 
@@ -698,6 +698,7 @@ export default wrap(async (req, res) => {
   if (action === 'pool-status' && req.method === 'GET') return poolStatus(req, res, user, brandId);
   if (action === 'pool-set' && req.method === 'POST') return poolSet(req, res, user, brandId);
   if (action === 'pool-renumber' && req.method === 'POST') return poolRenumber(req, res, user, brandId);
+  if (action === 'pool-publish' && req.method === 'POST') return poolPublish(req, res, user, brandId);
   if (action === 'pool-sync' && req.method === 'POST') return poolSync(req, res, user, brandId);
   if (action === 'event-assign' && req.method === 'POST') return eventAssign(req, res, user, brandId);
   if (action === 'event-unassign' && req.method === 'POST') return eventUnassign(req, res, user, brandId);
