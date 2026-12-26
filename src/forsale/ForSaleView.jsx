@@ -6,6 +6,8 @@ import {
 import { Modal } from '../ui/Modal.jsx';
 import { SellerIntakeModal } from '../sales/SellerIntakeModal.jsx';
 import { EventChoices } from './EventChoices.jsx';
+import { PublishSheet } from './PublishSheet.jsx';
+import { publishAll } from './publish.js';
 import { WebsiteTabChoices } from './WebsiteTabChoices.jsx';
 import { WebsiteTabs } from './WebsiteTabs.jsx';
 import { api } from '../api.js';
@@ -69,7 +71,8 @@ const FILTERS = {
 // and event, 2026-12-18 — confirm.js).
 // Plus a calendar of sale events to put plants into. Phone first. Adding plants goes straight on to their photos
 // (MediaWalkthrough); every upload runs in the tab's background uploader
-// (useMediaUploads).
+// (useMediaUploads). Nothing goes on the website, or changes there, until an
+// admin confirms it (2026-12-25): PublishSheet, or the button in PlantSheet.
 export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties, sellers, onSellerAdded, onReloadSellers, showToast, onItemsMerged, onPrintLabels, onSaveSale }) {
   // 'pools' (before the two lists) opens on Palmstreet.
   const [view, setViewRaw] = useStored('forsale.view', 'palmstreet', TABS);
@@ -96,6 +99,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const [syncing, setSyncing] = useState(false);
   const [justAdded, setJustAdded] = useState([]);
   const [justVerb, setJustVerb] = useState('Added');   // what the print prompt says happened
+  const [publishing, setPublishing] = useState(null);   // { picked: ids | null } while confirming for the website
   const [renumbering, setRenumbering] = useState(false);
   const [walk, setWalk] = useState(null);   // plant ids going through photos & video
   const syncingRef = useRef(false);
@@ -179,7 +183,8 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const runSyncRef = useRef(null);
   useEffect(() => { runSyncRef.current = runSync; }, [runSync]);
 
-  // A Shopify-pool plant's listing follows its photo / video / price edits.
+  // After a Website plant's photo / video / price edits: ask the server whether
+  // its listing is behind now (it doesn't change until confirmed).
   const itemsRef = useRef(items);
   useEffect(() => { itemsRef.current = items; });
   const followShopify = useCallback((id) => {
@@ -201,6 +206,26 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
     const id = setInterval(() => { if (document.visibilityState === 'visible') runSync({ quiet: true }); }, SYNC_EVERY_MS);
     return () => { clearTimeout(first); clearInterval(id); };
   }, [shopifyOn, runSync]);
+
+  // An admin confirmed these: put them on the website as they stand. true =
+  // all of them went.
+  const publish = useCallback(async (list) => {
+    try {
+      const r = await publishAll(list, { send: api.poolPublish, onItems: onItemsMerged });
+      const n = r.live.length;
+      const sku = (x) => { const i = byIdRef.current.get(x.id); return i?.saleCode || x.sku || i?.sku || 'a plant'; };
+      const bad = r.errors[0] ? `${r.errors.length} failed — ${sku(r.errors[0])}: ${r.errors[0].error}`
+        : r.skipped[0] ? `${r.skipped.length} not put live — ${sku(r.skipped[0])} ${r.skipped[0].reason}`
+          : r.remaining.length ? `${r.remaining.length} not done yet — Shopify is busy, confirm them again` : '';
+      if (bad) showToast(`${n ? `${n} live · ` : ''}${bad}`, 'error');
+      else showToast(`${n} live on the website`);
+      loadStatus();
+      return !bad;
+    } catch (e) {
+      showToast(e.message || 'Could not put them on the website', 'error');
+      return false;
+    }
+  }, [onItemsMerged, showToast, loadStatus]);
 
   // pool: IN_POOL (join the pool, or come off the website), ON_WEBSITE
   // (push to the website) or null (out of For Sale). websiteTab: the
@@ -224,9 +249,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
         showToast(`${n} moved to ${websiteTab('anthurium', toTab).label}`);
       } else if (toPool === ON_WEBSITE) {
         const where = isBae ? websiteTabSummary(r.items, sellerById) : '';
-        const notReady = (r.items || []).filter((i) => readiness(i).some((m) => m === 'photo' || m === 'price')).length;
-        showToast(`${n} on the website${range ? ` — ${range}` : ''}${where ? ` · ${where}` : ''}${!shopifyOn ? ' — it goes up once Shopify is connected for this brand'
-          : notReady ? ` · ${notReady} need${notReady === 1 ? 's' : ''} a price or photo before showing` : ''}`);
+        showToast(`${n} on the Website list${range ? ` — ${range}` : ''}${where ? ` · ${where}` : ''} — not live until you confirm`);
       } else if (toPool) {
         showToast(wereOnWeb ? `Took ${n} off the website — moved to Palmstreet` : `${n} added to For Sale${range ? ` — ${range}` : ''}`);
       } else {
@@ -238,7 +261,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
       showToast(e.message || 'Could not update the pool', 'error');
       return null;
     }
-  }, [onItemsMerged, showToast, shopifyOn, isBae, sellerById]);
+  }, [onItemsMerged, showToast, isBae, sellerById]);
 
   // ids come newest first (the picker's order); they're sent in scan order
   // so the codes count up the way the plants were scanned. On the Website
@@ -371,6 +394,11 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const toPush = picked.filter((i) => !onWebsite(i));
   const toPull = picked.filter(onWebsite);
   const pickedAnth = picked.filter(isAnthurium);
+  // Ready for an admin to confirm for the website: not up, or up with changes.
+  // One still uploading waits for its photos.
+  const canConfirm = (i) => canWebsite && onWebsite(i) && !uploadingIds.has(i.id) && !!shopifyBadge(i, pausedSaleIds, shopifyOn).confirm;
+  const toPublish = tab === 'website' ? shown.filter(canConfirm) : [];
+  const pickedPublish = picked.filter(canConfirm);
   const toggleSel = (id) => setSel((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const stopSelecting = () => { setSelecting(false); setSel(new Set()); setEditing(false); setEventFor(false); setTabFor(null); };
   // A new list starts with nothing selected (and its own filters).
@@ -539,7 +567,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   };
 
   const subtitle = view === 'calendar' ? 'Sale events — put plants into them.'
-    : view === 'website' ? 'Plants listed on the website.'
+    : view === 'website' ? 'Plants for the website. Nothing goes live until an admin confirms it.'
       : `Plants for Palmstreet — the CSV and sale events${canWebsite ? '. Select some to move them to the website' : ''}.`;
 
   return (
@@ -628,6 +656,14 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg bg-gray-900 active:bg-gray-700 text-white text-sm font-semibold"
               >
                 <CheckCheck className="w-4 h-4" /> Confirm plants ({toConfirm.length})
+              </button>
+            )}
+            {toPublish.length > 0 && (
+              <button
+                type="button" onClick={() => { stopSelecting(); setPublishing({ picked: null }); }}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg bg-emerald-600 active:bg-emerald-700 text-white text-sm font-semibold"
+              >
+                <Globe className="w-4 h-4" /> Confirm for website ({toPublish.length})
               </button>
             )}
             {(tab === 'palmstreet' || canWebsite) && (
@@ -763,13 +799,21 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                   >
                     <Pencil className="w-4 h-4" /> Edit ({picked.length})
                   </button>
+                  {pickedPublish.length > 0 && (
+                    <button
+                      type="button" onClick={() => setPublishing({ picked: pickedPublish.map((i) => i.id) })} disabled={!!moving}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-500 active:bg-emerald-600 text-white text-sm font-semibold disabled:opacity-40"
+                    >
+                      <Globe className="w-4 h-4" /> Confirm &amp; go live ({pickedPublish.length})
+                    </button>
+                  )}
                   {canWebsite && toPush.length > 0 && (
                     <button
                       type="button" onClick={() => (isBae && toPush.some(isAnthurium) ? setTabFor('push') : moveWebsite('push'))} disabled={!!moving}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-500 active:bg-emerald-600 text-white text-sm font-semibold disabled:opacity-40"
                     >
                       {moving === 'push' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
-                      Move to website ({toPush.length})
+                      Move to Website list ({toPush.length})
                     </button>
                   )}
                   {canWebsite && isBae && tab === 'website' && pickedAnth.length > 0 && (
@@ -904,6 +948,13 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
           onClose={(saved) => (saved ? stopSelecting() : setEditing(false))}
         />
       )}
+      {publishing && (
+        <PublishSheet
+          items={publishing.picked ? tabItems.filter((i) => publishing.picked.includes(i.id) && canConfirm(i)) : toPublish}
+          picked={publishing.picked} labelsOf={labelsOf} onPublish={publish}
+          onClose={(done) => { setPublishing(null); if (done) stopSelecting(); }}
+        />
+      )}
       {walk && (
         <MediaWalkthrough
           ids={walk}
@@ -935,13 +986,14 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
           onSyncShopify={(ids) => runSync({ itemIds: ids })}
           onPrintLabel={(i) => printTags([i])}
           onSetPool={setPoolFor}
+          onPublish={publish}
           onEventAssign={onEventAssign}
           onEventUnassign={onEventUnassign}
         />
       )}
       {tabFor && picked.length > 0 && (
         <Modal
-          title={tabFor === 'push' ? `Move ${toPush.length} plant${toPush.length === 1 ? '' : 's'} to the website` : `Anthurium tab for ${pickedAnth.length} plant${pickedAnth.length === 1 ? '' : 's'}`}
+          title={tabFor === 'push' ? `Move ${toPush.length} plant${toPush.length === 1 ? '' : 's'} to the Website list` : `Anthurium tab for ${pickedAnth.length} plant${pickedAnth.length === 1 ? '' : 's'}`}
           onClose={() => setTabFor(null)}
         >
           {tabFor === 'push' && (
@@ -985,7 +1037,7 @@ function ShopifyPanel({ status, syncing, isAdmin, onSync, onDismiss }) {
   if (!status.configured && !isAdmin) {
     return (
       <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-700">
-        <Store className="w-4 h-4 shrink-0" /> The website (Shopify) isn't connected for this brand yet — plants pushed to it wait here until it is.
+        <Store className="w-4 h-4 shrink-0" /> The website (Shopify) isn't connected for this brand yet — plants on the Website list wait here until it is.
       </div>
     );
   }
@@ -994,7 +1046,7 @@ function ShopifyPanel({ status, syncing, isAdmin, onSync, onDismiss }) {
       <div className="bg-white border border-gray-200 rounded-xl px-3 py-3 text-sm text-gray-700 space-y-1.5">
         <div className="flex items-center gap-2 font-semibold text-gray-900"><Store className="w-4 h-4" /> Shopify isn't connected</div>
         <p className="text-xs text-gray-600">
-          Plants pushed to the website wait here until the store is connected. To connect: in Shopify's Dev Dashboard create an app for this store
+          Plants on the Website list wait here until the store is connected. To connect: in Shopify's Dev Dashboard create an app for this store
           (scopes: products, inventory, files, publications, locations, orders, customers, fulfillment orders), install it, then add these
           Vercel environment variables and redeploy:
         </p>
@@ -1013,7 +1065,8 @@ function ShopifyPanel({ status, syncing, isAdmin, onSync, onDismiss }) {
         <Store className="w-4 h-4 text-lime-700 shrink-0" />
         <div className="flex-1 min-w-0">
           <div className="font-semibold text-gray-900 truncate">{status.shop}</div>
-          <div className="text-[11px] text-gray-500">Orders checked {ago(status.lastOrderPullAt)} · listings synced {ago(status.lastListingSyncAt)}</div>
+          <div className="text-[11px] text-gray-500">Orders checked {ago(status.lastOrderPullAt)} · listings checked {ago(status.lastListingSyncAt)}</div>
+          <div className="text-[11px] text-gray-500">Nothing goes live or changes here until it's confirmed. Sold plants come off by themselves.</div>
           {status.channels?.length > 0 && (
             <div className="text-[11px] text-gray-500 truncate" title="Every listing goes on all of these sales channels">
               On: {status.channels.join(', ')}
@@ -1021,7 +1074,7 @@ function ShopifyPanel({ status, syncing, isAdmin, onSync, onDismiss }) {
           )}
         </div>
         <button type="button" onClick={onSync} disabled={syncing} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 text-xs font-semibold text-gray-800 disabled:opacity-50">
-          {syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Sync now
+          {syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Check now
         </button>
       </div>
       {status.lastError && <div className="text-xs text-red-700">{status.lastError}</div>}

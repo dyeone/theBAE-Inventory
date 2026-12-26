@@ -495,7 +495,9 @@ function labelAnswer(state, operation, variables) {
   return { data: { tagsRemove: { userErrors: [] }, tagsAdd: { userErrors: [] }, ...(variables.hasFields ? { metafieldsSet: { userErrors: [] } } : {}) } };
 }
 
-async function reconcile(state, refuse = []) {
+// publish: a person confirmed the plant (the default here); false = any of the
+// automatic syncs.
+async function reconcile(state, refuse = [], { publish = true } = {}) {
   current = state;
   const fetchMock = mock.method(globalThis, 'fetch', async (url, options) => {
     const { query, variables } = JSON.parse(options.body);
@@ -511,7 +513,7 @@ async function reconcile(state, refuse = []) {
     } else assert.fail(`Unexpected GraphQL operation: ${operation}`);
     return new Response(JSON.stringify({ data }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   });
-  try { return await reconcileShopify('bae', { itemIds: ['plant-1'], user: { displayName: 'Test user' } }); }
+  try { return await reconcileShopify('bae', { itemIds: ['plant-1'], publish, user: { displayName: 'Test user' } }); }
   finally { fetchMock.mock.restore(); }
 }
 
@@ -568,7 +570,7 @@ function retentionPlant(overrides = {}) {
   return listedPlant({ publishedTo: [PUB(1), PUB(2), PUB(3), PUB(4)], ...overrides });
 }
 
-async function stockPass(state, { stockOnly = true, remoteStatus = 'ACTIVE', failOperation, flipOn } = {}) {
+async function stockPass(state, { stockOnly = true, remoteStatus = 'ACTIVE', failOperation, flipOn, publish = false } = {}) {
   current = state;
   state.tables.sales ||= [];
   if (!state.tables.app_settings.some((r) => r.id === 'shopify:bae')) {
@@ -600,7 +602,7 @@ async function stockPass(state, { stockOnly = true, remoteStatus = 'ACTIVE', fai
     else assert.fail(`Unexpected operation ${operation}`);
     return new Response(JSON.stringify({ data }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   });
-  try { return await reconcileShopify('bae', { stockOnly }); }
+  try { return await reconcileShopify('bae', publish ? { itemIds: ['plant-1'], publish } : { stockOnly }); }
   finally { fetchMock.mock.restore(); }
 }
 
@@ -675,7 +677,7 @@ test('retention failures remain retryable and cannot activate a nonzero legacy a
 test('a sale during media upload blocks the stale stock increase and ends sold out', async () => {
   const item = retentionPlant({ qty: 0 }); item.photoUrls = ['https://example.test/new.jpg'];
   const state = scenario({ items: [item] });
-  const result = await stockPass(state, { stockOnly: false, flipOn: (op) => op === 'Media' });
+  const result = await stockPass(state, { publish: true, flipOn: (op) => op === 'Media' });
   assert.deepEqual(result.errors, []);
   assert.ok(requests(state, 'Qty').every((r) => r.variables.input.quantities[0].quantity === 0));
   assert.equal(state.tables.inventory_items[0].shopify.qty, 0);
@@ -683,7 +685,7 @@ test('a sale during media upload blocks the stale stock increase and ends sold o
 
 test('a sale during the Shopify stock request is compensated before releasing the brand lock', async () => {
   const state = scenario({ items: [retentionPlant({ qty: 0 })] });
-  const result = await stockPass(state, { stockOnly: false, flipOn: (op, v) => op === 'Qty' && v.input.quantities[0].quantity === 1 });
+  const result = await stockPass(state, { publish: true, flipOn: (op, v) => op === 'Qty' && v.input.quantities[0].quantity === 1 });
   assert.deepEqual(result.errors, []);
   assert.deepEqual(requests(state, 'Qty').map((r) => r.variables.input.quantities[0].quantity), [1, 0]);
   assert.equal(state.liveQuantity, 0);
@@ -715,7 +717,7 @@ test('fresh sold transitions run before periodic sold maintenance', async () => 
 
 test('a sale during refused publication still compensates the earlier stock increase', async () => {
   const state = scenario({ items: [retentionPlant({ qty: 0, publishedTo: [PUB(1)] })] });
-  const result = await stockPass(state, { stockOnly: false, failOperation: 'Pub', flipOn: (op) => op === 'Pub' });
+  const result = await stockPass(state, { publish: true, failOperation: 'Pub', flipOn: (op) => op === 'Pub' });
   assert.deepEqual(result.errors, []);
   assert.deepEqual(requests(state, 'Qty').map((r) => r.variables.input.quantities[0].quantity), [1, 0]);
   assert.equal(state.liveQuantity, 0);
@@ -836,16 +838,97 @@ test('a listing whose labels are refused stays up, is marked, and is tried again
   assert.ok(sh().labels.key);
 });
 
-test('sold-out listings get them too, and are never taken down over it', async () => {
-  for (const refuse of [true, false]) {
-    const item = retentionPlant(); item.status = 'sold'; item.variety = 'Anthurium'; item.source = 'Florian';
-    const state = scenario({ items: [item] });
-    Object.assign(state, { fields: [FIELD('Species'), FIELD('Brand')], refuseLabels: refuse });
-    await stockPass(state, { stockOnly: false });
-    assert.equal(state.tables.inventory_items[0].shopify.status, 'ACTIVE');
-    assert.equal(state.tables.inventory_items[0].shopify.qty, 0);
-    assert.equal(requests(state, 'St').length, 0);
-    if (refuse) assert.match(shopState(state).lastError, /species and brand/);
-    else assert.deepEqual(state.store[P1].fields, { 'custom.species': 'Anthurium', 'custom.brand': 'Florain' });
+// ─── Nothing goes on the website, or changes there, by itself ────────────────
+const quiet = (state) => state.requests.map((r) => r.operation).filter((o) => !['Pubs', 'Fields'].includes(o));
+
+test('no automatic sync puts a plant up, whatever state its listing is in', async () => {
+  for (const shopify of [
+    null,                                                                  // never listed
+    { ...listedPlant().shopify, ...ONLINE, status: 'DRAFT' },              // back from a live
+    { ...listedPlant().shopify, ...ONLINE, status: 'ARCHIVED', qty: 0 },
+    { ...listedPlant().shopify, ...ONLINE, qty: 0 },                       // sold, then the order was cancelled
+    { ...listedPlant().shopify, ...ONLINE, status: 'DRAFT', error: 'Failed before', errorAt: '2026-12-01T00:00:00Z' },
+  ]) for (const how of ['ids', 'full', 'stock']) {
+    const state = labelScenario({ shopify });
+    if (how === 'ids') await reconcile(state, [], { publish: false });
+    else await stockPass(state, { stockOnly: how === 'stock' });
+    assert.deepEqual(quiet(state), [], `${how} ${JSON.stringify(shopify)}`);
+    assert.deepEqual(state.tables.inventory_items[0].shopify, shopify);
   }
+});
+
+test('changes to a plant that is up wait for a confirmation; the listing is left as it was', async () => {
+  for (const change of [
+    { listingPrice: 150 }, { name: 'New name' }, { listingDetails: { title: 'New title' } }, { photoUrls: ['https://example.test/new.jpg'] },
+    { videoUrls: ['https://example.test/v.mp4'] }, { listingDetails: { websiteTab: 'equator' } }, { saleCode: 'D1' },
+  ]) {
+    const state = labelScenario();
+    await reconcile(state);
+    const item = state.tables.inventory_items[0];
+    assert.equal(item.shopify.pending, undefined);
+    const before = copy(item);
+    state.requests = [];
+    await reconcile(state, [], { publish: false });
+    assert.equal(item.shopify.pending, undefined, 'nothing changed, nothing to confirm');
+    Object.assign(item, copy(change));
+    for (const how of ['ids', 'full']) {
+      if (how === 'ids') await reconcile(state, [], { publish: false }); else await stockPass(state, { stockOnly: false });
+      assert.deepEqual(quiet(state), [], JSON.stringify(change));
+      assert.deepEqual(item.shopify, { ...before.shopify, pending: true });
+    }
+    // Changed back: nothing to confirm any more.
+    for (const k of Object.keys(change)) item[k] = before[k];
+    await reconcile(state, [], { publish: false });
+    assert.deepEqual(quiet(state), []);
+    assert.equal(item.shopify.pending, undefined);
+  }
+});
+
+test('confirming puts the changes up and clears the mark', async () => {
+  const state = labelScenario();
+  await reconcile(state);
+  const item = state.tables.inventory_items[0];
+  item.listingDetails = { websiteTab: 'equator' };
+  await reconcile(state, [], { publish: false });
+  assert.equal(item.shopify.pending, true);
+  assert.deepEqual((await reconcile(state)).publishedIds, ['plant-1']);
+  assert.equal(item.shopify.pending, undefined);
+  assert.equal(state.store[P1].fields['custom.brand'], 'Equator');
+  // Confirming one that's already as it should be counts as live, asks nothing.
+  state.requests = [];
+  assert.deepEqual((await reconcile(state)).publishedIds, ['plant-1']);
+  assert.deepEqual(quiet(state), []);
+});
+
+test('coming down stays automatic, and going back up needs confirming again', async () => {
+  const state = labelScenario();
+  await reconcile(state);
+  const item = state.tables.inventory_items[0];
+  item.shopify.pending = true;
+  state.tables.sales = [{ id: 'live', brandId: 'bae', status: 'ongoing', date: null, platform: 'Palmstreet' }];
+  item.saleId = 'live';
+  state.requests = [];
+  await stockPass(state, { stockOnly: false });
+  assert.deepEqual(quiet(state), ['St']);
+  assert.deepEqual([item.shopify.status, item.shopify.pending], ['DRAFT', undefined]);
+  item.saleId = null;
+  state.requests = [];
+  await stockPass(state, { stockOnly: false });
+  assert.deepEqual(quiet(state), []);
+  assert.equal(item.shopify.status, 'DRAFT');
+});
+
+test('a sold-out listing changes its stock and nothing else', async () => {
+  const item = retentionPlant(); item.status = 'sold'; item.variety = 'Anthurium';
+  const state = scenario({ items: [item] });
+  state.fields = [FIELD('Species'), FIELD('Brand')];
+  await stockPass(state, { stockOnly: false });
+  assert.deepEqual(quiet(state), ['SoldOutProduct', 'SoldOutVariant', 'Qty']);
+  assert.deepEqual([state.tables.inventory_items[0].shopify.status, state.tables.inventory_items[0].shopify.qty], ['ACTIVE', 0]);
+});
+
+test('publishing takes named plants only', async () => {
+  scenario();
+  await assert.rejects(reconcileShopify('bae', { publish: true }), { status: 400 });
+  await assert.rejects(reconcileShopify('bae', { publish: true, itemIds: [] }), { status: 400 });
 });

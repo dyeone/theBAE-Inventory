@@ -224,7 +224,7 @@ export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, ta
           <ChevronRight className="w-4 h-4" />
         </button>
         {onlyMoves ? (
-          <p className="text-[11px] text-gray-500 text-center">They stay on the website and keep their codes.</p>
+          <p className="text-[11px] text-gray-500 text-center">They keep their codes. Ones already live update once you confirm them.</p>
         ) : (
           <>
             <button
@@ -236,7 +236,7 @@ export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, ta
             </button>
             <p className="text-[11px] text-gray-500 text-center">
               Each plant gets a short code (like A12) for its tag. Next you'll go through them one by one: photos, video and a price each.
-              {toWeb ? ' They list on the website once each has a photo and a price.' : ''}
+              {toWeb ? ' Nothing shows on the website until you confirm it.' : ''}
             </p>
           </>
         )}

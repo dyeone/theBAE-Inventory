@@ -89,22 +89,25 @@ function listedVideos(sh) {
 
 // What a website plant's listing is doing, for its card. Mirrors
 // desiredListing() in api/_lib/shopify.js plus the stored sync state.
+// Nothing goes up or changes there until an admin confirms it: `confirm` = this
+// plant can be confirmed now (it's ready and not up, or up with changes).
 // pausedSaleIds: pauseSaleIdSet(sales). tone: 'ok' | 'wait' | 'warn' | 'error'
 export function shopifyBadge(item, pausedSaleIds, connected) {
   const sh = item.shopify || {};
-  if (!connected) return { tone: 'wait', label: 'Waiting', detail: 'Shopify isn\'t connected for this brand yet — it goes up once it is' };
-  if (sh.error) return { tone: 'error', label: 'Sync failed', detail: sh.error };
-  if (item.saleId && pausedSaleIds.has(item.saleId)) return { tone: 'warn', label: 'Paused', detail: 'In an upcoming sale event — hidden on the website until it\'s over' };
-  if (!priced(item)) return { tone: 'warn', label: 'Needs price', detail: 'Set a price to list it' };
-  if (!photosOf(item).length) return { tone: 'warn', label: 'Needs photo', detail: 'Add a photo to list it' };
+  if (!connected) return { tone: 'wait', label: 'Waiting', detail: 'Shopify isn\'t connected for this brand yet' };
+  const paused = !!item.saleId && pausedSaleIds.has(item.saleId);
+  if (sh.error) return { tone: 'error', label: 'Failed', detail: sh.error, confirm: !paused && priced(item) && photosOf(item).length > 0 };
+  if (paused) return { tone: 'warn', label: 'Paused', detail: 'In an upcoming sale event — hidden on the website. After the event, confirm it again to put it back' };
+  if (!priced(item)) return { tone: 'warn', label: 'Needs price', detail: 'Set a price, then confirm it' };
+  if (!photosOf(item).length) return { tone: 'warn', label: 'Needs photo', detail: 'Add a photo, then confirm it' };
   // On the store once on any sales channel (publishedTo; `published` = the
   // Online Store only, before every channel counted — api/_lib/shopify.js).
   if (sh.productId && sh.status === 'ACTIVE' && sh.qty === 1 && (sh.published || sh.publishedTo?.length)) {
-    const behind = photosOf(item).join('\n') !== listedPhotos(sh).join('\n') || videosOf(item).join('\n') !== listedVideos(sh).join('\n')
+    const behind = !!sh.pending || photosOf(item).join('\n') !== listedPhotos(sh).join('\n') || videosOf(item).join('\n') !== listedVideos(sh).join('\n')
       || sh.price !== Number(item.listingPrice).toFixed(2);
-    return behind ? { tone: 'wait', label: 'Updating…', detail: 'Changes go to the website on the next sync' } : { tone: 'ok', label: 'Live', detail: 'Listed on the website' };
+    return behind ? { tone: 'warn', label: 'Changes not live', detail: 'Buyers still see it as last confirmed — confirm to update it', confirm: true } : { tone: 'ok', label: 'Live', detail: 'Listed on the website' };
   }
-  return { tone: 'wait', label: 'Going up…', detail: 'Goes up on the next sync' };
+  return { tone: 'wait', label: 'Not live', detail: 'Buyers can\'t see it until it\'s confirmed', confirm: true };
 }
 
 // What's missing before a plant is ready to list anywhere.

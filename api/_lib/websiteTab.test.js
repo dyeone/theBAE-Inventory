@@ -58,11 +58,22 @@ const mocks = [
   mock.module(new URL('./respond.js', import.meta.url), { namedExports: { wrap: (h) => h, methodNotAllowed: (res) => res.status(405).json({}) } }),
 ];
 const synced = [];
+const published = [];
+let publishResult;
 mocks.push(mock.module(new URL('./shopify.js', import.meta.url), {
   namedExports: {
     shopifyConfig: () => ({ shop: 'test' }), shopifyPublicState: async () => ({}), pullShopifyOrders: async () => ({}),
     dismissShopifyProblems: async () => {}, eventHolds: () => false, retireShopifyListing: async () => {},
-    reconcileShopify: async (_b, { itemIds }) => { synced.push(...itemIds); return {}; },
+    reconcileShopify: async (_b, { itemIds, publish }) => {
+      synced.push(...itemIds);
+      if (!publish) return {};
+      published.push(...itemIds);
+      return publishResult(itemIds);
+    },
+    holdingSaleIds: async () => new Set(['live']),
+    desiredListing: (i, holding) => (i.salePool !== 'shopify' ? { want: 'paused', reason: 'not in the Shopify pool' } : holding.has(i.saleId) ? { want: 'paused', reason: 'in an upcoming sale event' }
+      : i.status !== 'available' ? { want: 'gone', reason: `plant is ${i.status}` } : !i.listingPrice ? { want: 'paused', reason: 'needs a price' } : { want: 'active', reason: '' }),
+    photosOf: (i) => i.photoUrls || [], videosOf: (i) => i.videoUrls || [],
   },
 }));
 const { default: handler } = await import('../items.js');
@@ -83,7 +94,8 @@ const plant = (id, over = {}) => ({
 });
 
 beforeEach(() => {
-  hooks = {}; failRead = false; synced.length = 0;
+  hooks = {}; failRead = false; synced.length = 0; published.length = 0;
+  publishResult = (ids) => ({ publishedIds: ids, remainingIds: [], errors: [] });
   db = {
     app_settings: [{ id: 'salecodes:bae', brandId: 'bae', data: { series: 'C', startedAt: '2026-12-01T00:00:00Z' } }],
     inventory_items: [
@@ -188,4 +200,56 @@ test('if the stored tabs cannot be read, the save goes through as sent', async (
   failRead = true;
   await call({ items: [{ id: '4', listingDetails: { title: 'Y', websiteTab: 'florain' } }] });
   assert.deepEqual(row('4').listingDetails, { title: 'Y', websiteTab: 'florain' });
+});
+
+// ─── Confirming plants for the website (pool-publish) ────────────────────────
+const { seenOf, publishAll } = await import('../../src/forsale/publish.js');
+const ready = (id, over = {}) => plant(id, { salePool: 'shopify', listingPrice: 40, photoUrls: ['p'], listingDetails: { title: ' Red  Queen ' }, ...over });
+
+test('nothing but a confirmation publishes: not joining the list, moving, saving or syncing', async () => {
+  await call({ action: 'pool-set', itemIds: ['1', '3'], pool: 'shopify', websiteTab: 'equator' });
+  await call({ action: 'pool-set', itemIds: ['4'], pool: 'shopify', websiteTab: 'other' });
+  await call({ items: [{ id: '4', listingPrice: 40, name: 'New' }] });
+  await call({ action: 'pool-sync', force: true });
+  await call({ action: 'pool-sync', itemIds: ['4'], publish: true });
+  assert.ok(synced.length > 0);
+  assert.deepEqual(published, []);
+});
+
+test('confirmed plants are published as the person saw them, and only those', async () => {
+  db.inventory_items = [ready('1'), ready('2'), ready('3'), ready('4', { saleId: 'live' }), ready('5', { listingPrice: null }), ready('6', { status: 'sold' }), ready('7', { salePool: 'palmstreet' })];
+  const plants = db.inventory_items.map(seenOf);
+  row('2').listingPrice = 45;            // changed on another screen meanwhile
+  row('3').photoUrls = ['p', 'q'];
+  const r = await call({ action: 'pool-publish', plants: [...plants, { id: 'gone' }, { id: '1' }].slice(0, 8) });
+  assert.deepEqual(published, ['1']);
+  assert.deepEqual(r.live, ['1']);
+  assert.deepEqual(r.skipped.map((s) => [s.id, /another screen/.test(s.reason) ? 'changed' : s.reason]), [
+    ['2', 'changed'], ['3', 'changed'], ['4', 'is in an upcoming sale event'], ['5', 'needs a price'], ['6', 'is sold'], ['7', 'isn\'t on the Website list'], ['gone', 'not found'],
+  ]);
+});
+
+test('only an admin can put plants live, and only with what they saw', async () => {
+  db.inventory_items = [ready('1')];
+  await assert.rejects(call({ action: 'pool-publish', plants: [seenOf(row('1'))] }, ceo), { status: 403 });
+  await assert.rejects(call({ action: 'pool-publish', plants: [] }), { status: 400 });
+  assert.equal((await call({ action: 'pool-publish', plants: [{ id: '1' }] })).skipped.length, 1);
+  assert.deepEqual(published, []);
+});
+
+test('the app keeps going until every confirmed plant is up, and stops when stuck', async () => {
+  db.inventory_items = ['1', '2', '3'].map((id) => ready(id));
+  const send = (plants) => call({ action: 'pool-publish', plants });
+  const opts = { send, wait: async () => {} };
+  let busy = 2;
+  publishResult = (ids) => (busy-- > 0 ? { busy: true, remaining: null } : { publishedIds: ids.slice(0, 1), remainingIds: ids.slice(1), errors: [] });
+  let out = await publishAll(db.inventory_items, opts);
+  assert.deepEqual([out.live, out.remaining, out.skipped], [['1', '2', '3'], [], []]);
+  publishResult = (ids) => ({ publishedIds: [], remainingIds: ids, errors: [] });
+  out = await publishAll(db.inventory_items, opts);
+  assert.deepEqual([out.live, out.remaining], [[], ['1', '2', '3']]);
+  // Sold while it ran: told, not lost.
+  publishResult = () => ({ publishedIds: [], remainingIds: [], errors: [{ id: '2', error: 'x' }] });
+  out = await publishAll(db.inventory_items, opts);
+  assert.deepEqual([out.skipped.map((s) => s.id), out.errors.length], [['1', '3'], 1]);
 });

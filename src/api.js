@@ -170,8 +170,11 @@ export const api = {
     request('/items', { method: 'POST', body: { action: 'pool-set', itemIds, pool, websiteTab } }),
   // Pool plants still on the old random codes ("KM42") get A1-style ones.
   poolRenumber: () => request('/items', { method: 'POST', body: { action: 'pool-renumber' } }),
-  // Shopify both ways (orders in, listings out); server-throttled. itemIds
-  // = just these plants' listings; omitted = every listing that's behind.
+  // The only way plants go up (or change) on the website: ones a person just
+  // confirmed (src/forsale/publish.js).
+  poolPublish: (plants) => request('/items', { method: 'POST', body: { action: 'pool-publish', plants } }),
+  // Shopify orders in, and listings of plants that sold or left come down;
+  // server-throttled. itemIds = just these plants' listings.
   poolSync: ({ itemIds, force = false, dismissProblems, ordersOnly = false } = {}) =>
     request('/items', { method: 'POST', body: { action: 'pool-sync', itemIds, force, dismissProblems, ordersOnly } }),
   eventAssign: ({ saleId, itemIds, move = false }) =>
