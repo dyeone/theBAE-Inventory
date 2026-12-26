@@ -19,7 +19,7 @@ import { useMediaUploads } from './useMediaUploads.js';
 import { confirmation } from './confirm.js';
 import { IN_POOL, ON_WEBSITE, isForSale, poolItems, onWebsite, openSaleIdSet, pauseSaleIdSet, openEvents, readiness, photosOf, videosOf, shopifyBadge } from './pools.js';
 import { exportPoolToPalmstreet, exportSelectedToPalmstreet, exportPalmstreetCsv } from '../sales/palmstreetExport.js';
-import { ANTHURIUM_TABS, PLANT_TABS, anthuriumSummary, isAnthurium, isInTab, plantTabOf, websiteTab, websiteTabOf, websiteTabSummary } from './websiteTabs.js';
+import { ANTHURIUM_TABS, PLANT_TABS, anthuriumSummary, brandOf, isAnthurium, isInTab, plantTabOf, speciesOf, websiteTab, websiteTabOf, websiteTabSummary } from './websiteTabs.js';
 import { parseSeriesCode, nextSeries, seriesMax, seriesCode, codeRange, sortByCode, compareByCode } from './saleCode.js';
 
 const SYNC_EVERY_MS = 2 * 60 * 1000;
@@ -116,6 +116,8 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const byId = useMemo(() => new Map((items || []).map((i) => [i.id, i])), [items]);
   const sellerById = useMemo(() => new Map((sellers || []).map((s) => [s.id, s])), [sellers]);
   const tabOf = useCallback((i) => websiteTabOf(i, sellerById), [sellerById]);
+  // The species and brand a website plant's listing carries (BAE).
+  const labelsOf = (i) => (isBae && onWebsite(i) ? { species: speciesOf(i), brand: brandOf(i, sellerById) } : null);
   // The Website tab that's open, or null: All, another list, or a brand
   // without them.
   const webTab = useMemo(() => (isBae && view === 'website' ? websiteTab(plantView, anthView) : null), [isBae, view, plantView, anthView]);
@@ -847,6 +849,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                   shopifyConnected={shopifyOn}
                   uploading={uploadingIds.has(i.id)}
                   confirmed={confirmedOf(i)}
+                  labels={labelsOf(i)}
                   selecting={selecting}
                   selected={selecting && sel.has(i.id)}
                   onClick={() => (selecting ? toggleSel(i.id) : setOpenId(i.id))}
@@ -922,6 +925,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
           shopifyConnected={shopifyOn}
           canWebsite={canWebsite}
           webTab={isBae && onWebsite(openItem) ? tabOf(openItem) : null}
+          labels={labelsOf(openItem)}
           notesOn={notesOn}
           showToast={showToast}
           uploads={uploads}

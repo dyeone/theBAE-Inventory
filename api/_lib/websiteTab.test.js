@@ -66,7 +66,7 @@ mocks.push(mock.module(new URL('./shopify.js', import.meta.url), {
   },
 }));
 const { default: handler } = await import('../items.js');
-const { ANTHURIUM_TABS, isAnthurium } = await import('./websiteTab.js');
+const { ANTHURIUM_TABS, LABELS, brandOf, isAnthurium, speciesOf } = await import('./websiteTab.js');
 const client = await import('../../src/forsale/websiteTabs.js');
 after(() => mocks.forEach((m) => m.restore()));
 
@@ -100,6 +100,19 @@ test('the app and the server know the same tabs', () => {
   for (const variety of ['Anthurium', ' anthurium', 'Begonia', 'Alocasia', '', null]) assert.equal(isAnthurium({ variety }), client.isAnthurium({ variety }), String(variety));
 });
 
+test('the app shows the species and brand the server sends', () => {
+  const sellers = new Map([['s', { id: 's', name: 'Sunny spot' }], ['l', { id: 'l', name: 'Linda' }]]);
+  for (const variety of ['Anthurium', ' anthurium', 'Begonia', 'Philodendron', 'Monstera', 'Alocasia', 'Hoya', '', null]) {
+    for (const source of [null, 'Florain', 'Florian', 'Equator', 'Thai order']) for (const sellerId of [null, 's', 'l', 'gone']) {
+      for (const websiteTab of [undefined, ...ANTHURIUM_TABS, 'nope']) {
+        const i = { variety, source, sellerId, listingDetails: websiteTab ? { websiteTab } : null };
+        assert.deepEqual([speciesOf(i), brandOf(i, sellers)], [client.speciesOf(i), client.brandOf(i, sellers)], JSON.stringify(i));
+      }
+    }
+  }
+  assert.deepEqual(LABELS, [...client.PLANT_TABS.filter((t) => t.id !== 'rest').map((t) => t.label), ...client.ANTHURIUM_TABS.map((t) => t.brand)]);
+});
+
 test('other types of plant scanned along join the website with no tab stored, codes still in scan order', async () => {
   db.inventory_items.push(plant('8', { variety: 'Begonia', listingDetails: { title: 'Rex' } }));
   const r = await call({ action: 'pool-set', itemIds: ['1', '8', '2'], pool: 'shopify', websiteTab: 'equator' });
@@ -120,12 +133,12 @@ test('plants scanned into a tab join the website there, coded in scan order', as
   assert.deepEqual(synced.sort(), ['1', '2', '3']);
 });
 
-test('moving between tabs changes nothing else and asks the store for nothing', async () => {
+test('moving between tabs changes nothing else here, and the store follows (its brand)', async () => {
   await call({ action: 'pool-set', itemIds: ['4', '5'], pool: 'shopify', websiteTab: 'sunnyspot' });
   assert.deepEqual(row('4').listingDetails, { title: 'Red Queen', websiteTab: 'sunnyspot' });
   assert.deepEqual(row('5').listingDetails, { websiteTab: 'sunnyspot' });
   assert.deepEqual([row('4').saleCode, row('4').poolAddedAt, row('4').salePool], ['C6', 'then', 'shopify']);
-  assert.deepEqual(synced, []);
+  assert.deepEqual(synced.sort(), ['4', '5']);
 });
 
 test('without a tab nothing is stored: the plant sorts itself', async () => {

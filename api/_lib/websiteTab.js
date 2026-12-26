@@ -2,13 +2,36 @@
 // src/forsale/websiteTabs.js). The top row is the type of plant, read off its
 // variety: nothing to store. Under Anthurium are Equator, Florain, Sunny Spot
 // and Others; those can be picked by hand, and the pick rides in
-// listingDetails.websiteTab: no migration, and it isn't part of the Shopify
-// listing. pool-set is the only thing that writes it.
+// listingDetails.websiteTab: no migration. pool-set is the only thing that
+// writes it. The listing on the store carries both as its Species and Brand
+// (speciesOf / brandOf below, sent by shopify.js).
 import { supabase } from './supabase.js';
 
 // Keep both in step with src/forsale/websiteTabs.js.
 export const ANTHURIUM_TABS = ['equator', 'florain', 'sunnyspot', 'other'];
 export const isAnthurium = (row) => /^\s*anthurium/i.test(row?.variety || '');
+
+// What the store calls them: Species is the type of plant, Brand the group —
+// theBAE for Others (operator, 2026-12-25). Spelled as thebae.live spells
+// them: its pages pick plants by these words.
+const SPECIES = ['Anthurium', 'Begonia', 'Philodendron', 'Monstera', 'Alocasia'];
+const BRANDS = { equator: 'Equator', florain: 'Florain', sunnyspot: 'Sunnyspot', other: 'theBAE' };
+const FROM = { equator: /\bequator/i, florain: /\bflor(ai|ia)n\b/i, sunnyspot: /\bsunny\s*spot\b/i };
+export const LABELS = [...SPECIES, ...Object.values(BRANDS)];
+
+export function speciesOf(row) {
+  const v = String(row?.variety || '').trim();
+  return SPECIES.find((s) => v.toLowerCase().startsWith(s.toLowerCase())) || v;
+}
+// Picked by hand (anthuriums), else its supplier or consignment seller, else
+// theBAE. sellerById: Map of the brand's sellers.
+export function brandOf(row, sellerById) {
+  const byHand = isAnthurium(row) ? BRANDS[plain(row.listingDetails).websiteTab] : null;
+  if (byHand) return byHand;
+  const from = [row?.source, sellerById?.get(row?.sellerId)?.name].map((s) => String(s || ''));
+  const id = Object.keys(FROM).find((k) => from.some((s) => FROM[k].test(s)));
+  return BRANDS[id || 'other'];
+}
 
 const plain = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
 const fail = (status, message) => { const e = new Error(message); e.status = status; return e; };

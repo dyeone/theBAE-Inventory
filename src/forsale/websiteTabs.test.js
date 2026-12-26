@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  ANTHURIUM_TABS, PLANT_TABS, anthuriumSummary, isAnthurium, isInTab, plantTabOf, websiteTab, websiteTabCounts, websiteTabOf, websiteTabSummary,
+  ANTHURIUM_TABS, PLANT_TABS, anthuriumSummary, isAnthurium, brandOf, isInTab, plantTabOf, speciesOf, websiteTab, websiteTabCounts, websiteTabOf, websiteTabSummary,
 } from './websiteTabs.js';
 
 const sellers = new Map([
@@ -69,4 +69,17 @@ test('the summary lines', () => {
   assert.equal(websiteTabSummary([{ variety: 'Begonia' }], sellers), 'Begonia 1');
   assert.equal(anthuriumSummary(mixed, sellers), 'Florain 2 · Sunny Spot 1 · Others 1');
   assert.equal(websiteTabSummary([], sellers), '');
+});
+
+test('species is the type of plant; brand is the group, theBAE for Others', () => {
+  const both = (i) => [speciesOf(i), brandOf(i, sellers)];
+  assert.deepEqual(both(ant({ listingDetails: { websiteTab: 'equator' } })), ['Anthurium', 'Equator']);
+  assert.deepEqual(both(ant({ source: 'Florian' })), ['Anthurium', 'Florain']);
+  assert.deepEqual(both(ant({ sellerId: 's1' })), ['Anthurium', 'Sunnyspot']);
+  assert.deepEqual(both(ant()), ['Anthurium', 'theBAE']);
+  assert.deepEqual(both(ant({ source: 'Florain', listingDetails: { websiteTab: 'other' } })), ['Anthurium', 'theBAE']);
+  assert.deepEqual(both({ variety: 'Begonia' }), ['Begonia', 'theBAE']);
+  assert.deepEqual(both({ variety: 'Alocasia', source: 'Florain' }), ['Alocasia', 'Florain']);
+  assert.deepEqual(both({ variety: 'Hoya' }), ['Hoya', 'theBAE']);
+  assert.deepEqual(both({ variety: '' }), ['', 'theBAE']);
 });
