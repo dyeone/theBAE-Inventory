@@ -555,8 +555,6 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const unmigrated = status && status.migrated === false;
   const photosUnmigrated = status && status.migrated !== false && status.photosMigrated === false;
   const notesUnmigrated = status && status.migrated !== false && status.notesMigrated === false;
-  // Shown plants still missing a photo or the video — "Photos & video" walks them.
-  const needMedia = useMemo(() => shown.filter((i) => readiness(i).some((m) => m === 'photo' || m === 'video')), [shown]);
 
   // The CEO's version of a plant's window. One opened from the calendar is
   // confirmed on its own; a plant no longer for sale has nothing to confirm.
@@ -692,12 +690,14 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                 <CheckSquare className="w-4 h-4" /> {selecting ? 'Done' : 'Select'}
               </button>
             )}
-            {needMedia.length > 0 && (
+            {/* Every plant shown, done or not; the "Needs photo" / "Needs video"
+                filters narrow it to the ones still missing something. */}
+            {shown.length > 0 && (
               <button
-                type="button" onClick={() => setWalk(needMedia.map((i) => i.id))}
+                type="button" onClick={() => setWalk(shown.map((i) => i.id))}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100"
               >
-                <Camera className="w-4 h-4" /> Photos &amp; video ({needMedia.length})
+                <Camera className="w-4 h-4" /> Photos &amp; video ({shown.length})
               </button>
             )}
             {tab === 'palmstreet' && tabItems.length > 0 && (
