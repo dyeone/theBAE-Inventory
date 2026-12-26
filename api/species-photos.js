@@ -38,6 +38,7 @@ export default wrap(async (req, res) => {
       if (action === 'video-upload-url') return videoUploadUrl(req, res, user, brandId);
       if (action === 'video-commit')     return videoCommit(req, res, user, brandId);
       if (action === 'video-delete')     return videoDelete(req, res, user, brandId);
+      if (action === 'clear-media')      return clearMedia(req, res, user, brandId);
       if (action === 'delete')  return removeItem(req, res, brandId);
       if (action === 'reorder') return reorderItem(req, res, brandId);
       const e = new Error(`Unknown action: ${action}`); e.status = 400; throw e;
@@ -570,4 +571,45 @@ async function videoDelete(req, res, user, brandId) {
   if (error) throw videoErr(500, error.message);
   if (paths.length) await supabase.storage.from(VIDEO_BUCKET).remove(paths).catch(() => {});
   return res.status(200).json({ ok: true, videoUrl: null, ...(multi ? { videoUrls: [] } : {}) });
+}
+
+// Every photo and video of one plant, in one go (For Sale tab). Only what the
+// plant holds right now goes: a video another phone is still uploading keeps
+// its file and joins the plant when it's done. The rows go before the files,
+// so a plant never points at a file that's gone.
+async function clearMedia(req, res, user, brandId) {
+  const { itemId } = req.body || {};
+  const { multi, videos: had } = await itemForVideo(itemId, brandId);
+
+  let goneVideos = had;
+  if (multi) {
+    await changeVideos(itemId, brandId, user, (cur) => { goneVideos = cur; return cur.length ? [] : null; });
+  } else if (had.length) {
+    const { error } = await supabase.from('inventory_items')
+      .update({ videoUrl: null, modifiedAt: new Date().toISOString(), modifiedBy: user.displayName })
+      .eq('id', itemId).eq('brandId', brandId);
+    if (error) throw videoErr(500, error.message);
+  }
+
+  const { data: rows, error: rErr } = await supabase.from('item_photos')
+    .select('id, "storagePath"').eq('itemId', itemId).eq('brandId', brandId);
+  if (rErr) throw badReq(500, rErr.message);
+  const photos = rows || [];
+  if (photos.length) {
+    const { error } = await supabase.from('item_photos')
+      .delete().in('id', photos.map((p) => p.id)).eq('itemId', itemId).eq('brandId', brandId);
+    if (error) throw badReq(500, error.message);
+  }
+  // force: a pasted photo link is one of the plant's photos too.
+  const synced = await syncItemPhotos(itemId, brandId, { force: true });
+
+  const prefix = supabase.storage.from(VIDEO_BUCKET).getPublicUrl(`items/${itemId}/`).data.publicUrl;
+  const videoPaths = goneVideos.filter((u) => u.startsWith(prefix)).map((u) => u.slice(prefix.length).split('?')[0])
+    .filter((n) => n && !n.includes('/') && !n.includes('..')).map((n) => `items/${itemId}/${n}`);
+  if (photos.length) await supabase.storage.from(STORAGE_BUCKET).remove(photos.map((p) => p.storagePath)).catch(() => {});
+  if (videoPaths.length) await supabase.storage.from(VIDEO_BUCKET).remove(videoPaths).catch(() => {});
+
+  return res.status(200).json({
+    ok: true, itemImageUrl: synced.imageUrl, photoUrls: synced.photoUrls, videoUrl: null, ...(multi ? { videoUrls: [] } : {}),
+  });
 }

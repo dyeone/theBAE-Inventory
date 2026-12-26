@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, ImagePlus, Video, Loader2, Star, Trash2 } from 'lucide-react';
-import { deletePlantPhoto, makeCoverPhoto, deletePlantVideo, isImageFile, isVideoFile } from './media.js';
+import { deletePlantPhoto, makeCoverPhoto, deletePlantVideo, clearPlantMedia, isImageFile, isVideoFile } from './media.js';
 import { MAX_PHOTOS, MAX_VIDEOS, photosOf, photoIdOf, videosOf } from './pools.js';
+import { isUp } from './publish.js';
 
 // Editors on screen, newest last: a file drop goes to the newest one only.
 const onScreen = [];
@@ -23,6 +24,7 @@ export function MediaEditor({ item, uploads, showToast, onMerged, onChanged }) {
   const [selected, setSelected] = useState(null);   // photo id showing its actions
   const [busyId, setBusyId] = useState(null);
   const [videoBusy, setVideoBusy] = useState(null);   // the video being deleted
+  const [clearing, setClearing] = useState(false);
   const [dragging, setDragging] = useState(false);    // files are being dragged over the window
 
   const label = item.saleCode || item.sku;
@@ -125,6 +127,26 @@ export function MediaEditor({ item, uploads, showToast, onMerged, onChanged }) {
       showToast(err.message || 'Could not delete the video', 'error');
     } finally {
       setVideoBusy(null);
+    }
+  };
+
+  // Everything at once. Goes through the photo lane like Delete, and waits for
+  // this plant's own uploads, so nothing lands on it halfway through.
+  const clearAll = async () => {
+    const many = (n, what) => (n ? `${n} ${what}${n === 1 ? '' : 's'}` : '');
+    const what = [many(photos.length, 'photo'), many(videos.length, 'video')].filter(Boolean).join(' and ');
+    const live = item.salePool === 'shopify' && isUp(item)
+      ? `\n\n${label} is live on the website. It comes off until it has a new photo and is confirmed again.` : '';
+    if (!window.confirm(`Delete ${what} from ${label}? This can't be undone.${live}`)) return;
+    setClearing(true);
+    try {
+      await uploads.photoOp(item.id, () => clearPlantMedia(item.id));
+      setSelected(null);
+      showToast(`${label}: ${what} deleted`);
+    } catch (err) {
+      showToast(err.message || 'Could not clear them — try again', 'error');
+    } finally {
+      setClearing(false);
     }
   };
 
@@ -246,6 +268,16 @@ export function MediaEditor({ item, uploads, showToast, onMerged, onChanged }) {
         </div>
         <input ref={videoRef} type="file" accept="video/*" multiple={multi} className="hidden" onChange={pick} />
       </div>
+
+      {(photos.length > 0 || videos.length > 0) && (
+        <button
+          type="button" onClick={clearAll} disabled={clearing || mine.length > 0 || !!videoBusy}
+          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-red-200 text-red-700 text-sm font-semibold active:bg-red-50 disabled:opacity-50"
+        >
+          {clearing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+          {clearing ? 'Clearing…' : mine.some((j) => j.kind !== 'op') ? 'Clear all — wait for the uploads' : 'Clear all photos & videos'}
+        </button>
+      )}
     </div>
   );
 }

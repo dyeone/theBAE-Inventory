@@ -329,6 +329,9 @@ export const api = {
   // url: that one video (without it, all of the plant's videos).
   videoDelete: (itemId, url = null) =>
     request('/species-photos', { method: 'POST', body: { action: 'video-delete', target: 'item', itemId, ...(url ? { url } : {}) } }),
+  // Every photo and video of the plant.
+  clearItemMedia: (itemId) =>
+    request('/species-photos', { method: 'POST', body: { action: 'clear-media', target: 'item', itemId } }),
   deleteItemPhoto: (id, { forSale = false } = {}) =>
     request('/species-photos', { method: 'POST', body: { action: 'delete', target: 'item', id, forSale } }),
 
