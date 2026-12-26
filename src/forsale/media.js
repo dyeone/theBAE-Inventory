@@ -147,6 +147,12 @@ export async function savePlantVideo(itemId, file, onProgress) {
   return videoPatch(itemId, await api.videoCommit({ itemId, path }));
 }
 
+// Every photo and video of the plant. → patch for the plant.
+export async function clearPlantMedia(itemId) {
+  const r = await api.clearItemMedia(itemId);
+  return { ...photoPatch(itemId, r), ...videoPatch(itemId, r) };
+}
+
 export async function deletePlantVideo(itemId, url) {
   return videoPatch(itemId, await api.videoDelete(itemId, url));
 }
