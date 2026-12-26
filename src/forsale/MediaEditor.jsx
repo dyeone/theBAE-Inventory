@@ -1,12 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Camera, ImagePlus, Video, Loader2, Star, Trash2 } from 'lucide-react';
 import { deletePlantPhoto, makeCoverPhoto, deletePlantVideo, clearPlantMedia, isImageFile, isVideoFile } from './media.js';
 import { MAX_PHOTOS, MAX_VIDEOS, photosOf, photoIdOf, videosOf } from './pools.js';
 import { isUp } from './publish.js';
 import { SaveMediaButton } from './SaveMediaButton.jsx';
-
-// Editors on screen, newest last: a file drop goes to the newest one only.
-const onScreen = [];
+import { useFileDrop } from './useFileDrop.js';
 
 // One plant's listing media: its photos (up to MAX_PHOTOS, the first is the
 // cover) and its videos (up to MAX_VIDEOS — one before migration 0055).
@@ -18,7 +16,8 @@ const onScreen = [];
 //
 // Files can also be dragged in from the computer (2026-11-20, operator: "the
 // user can drag in the files"): dropped anywhere on the window while this
-// plant is open, photos go to its photos and videos to its videos.
+// plant is open, photos go to its photos and videos to its videos — unless
+// the videos are named for other plants (C59.mp4): those go by their names.
 export function MediaEditor({ item, uploads, showToast, onMerged, onChanged }) {
   const photoRef = useRef(null);
   const videoRef = useRef(null);
@@ -26,7 +25,6 @@ export function MediaEditor({ item, uploads, showToast, onMerged, onChanged }) {
   const [busyId, setBusyId] = useState(null);
   const [videoBusy, setVideoBusy] = useState(null);   // the video being deleted
   const [clearing, setClearing] = useState(false);
-  const [dragging, setDragging] = useState(false);    // files are being dragged over the window
 
   const label = item.saleCode || item.sku;
   const photos = photosOf(item).map((url) => ({ url, id: photoIdOf(url, item.id) }));
@@ -46,59 +44,20 @@ export function MediaEditor({ item, uploads, showToast, onMerged, onChanged }) {
     const clips = files.filter((f) => !isImageFile(f) && isVideoFile(f));
     const other = files.length - images.length - clips.length;
     if (images.length) uploads.addPhotos(item, images, label);
-    if (clips.length) uploads.addVideos(item, clips, label);
+    if (clips.length && !uploads.takeByName?.(clips, item)) uploads.addVideos(item, clips, label);
     if (other) {
       showToast(other === 1
         ? `${files.length === 1 ? 'That file' : 'One file'} isn't a photo or video — skipped`
         : `${other} files aren't photos or videos — skipped`, 'error');
     }
   };
-  const addFilesRef = useRef(addFiles);
-  useEffect(() => { addFilesRef.current = addFiles; });
+  const dragging = useFileDrop(addFiles);
 
   const pick = (e) => {
     const files = [...(e.target.files || [])];
     e.target.value = '';
     if (files.length) addFiles(files);
   };
-
-  // Drag and drop, on the whole window — so a drop that misses the tiles
-  // still lands on this plant instead of opening the file in the tab.
-  useEffect(() => {
-    const me = {};
-    onScreen.push(me);
-    let timer = null;
-    const mine = (e) => !e.defaultPrevented && onScreen[onScreen.length - 1] === me
-      && Array.from(e.dataTransfer?.types || []).includes('Files');
-    const over = (e) => {
-      if (!mine(e)) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
-      setDragging(true);
-      // dragover repeats while files hover over the page; once it stops
-      // (dragged away, or cancelled) the highlight goes.
-      clearTimeout(timer);
-      timer = setTimeout(() => setDragging(false), 300);
-    };
-    const drop = (e) => {
-      if (!mine(e)) return;
-      e.preventDefault();
-      clearTimeout(timer);
-      setDragging(false);
-      const files = Array.from(e.dataTransfer.files || []);
-      if (files.length) addFilesRef.current(files);
-    };
-    window.addEventListener('dragenter', over);
-    window.addEventListener('dragover', over);
-    window.addEventListener('drop', drop);
-    return () => {
-      window.removeEventListener('dragenter', over);
-      window.removeEventListener('dragover', over);
-      window.removeEventListener('drop', drop);
-      clearTimeout(timer);
-      onScreen.splice(onScreen.indexOf(me), 1);
-    };
-  }, []);
 
   const act = async (photoId, fn, done) => {
     setBusyId(photoId);

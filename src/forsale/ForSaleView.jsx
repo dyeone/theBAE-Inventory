@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Plus, Search, Download, RefreshCw, Printer, Store, CalendarDays, LayoutGrid, AlertTriangle, Loader2, X, HardDrive, Camera,
+  Plus, Search, Download, RefreshCw, Printer, Store, CalendarDays, LayoutGrid, AlertTriangle, Loader2, X, HardDrive, Camera, Film,
   CheckSquare, Globe, Undo2, Pencil, Trash2, ScanLine, CheckCheck, Folder,
 } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
@@ -18,6 +18,9 @@ import { BulkEditSheet } from './BulkEditSheet.jsx';
 import { SaleCalendar } from './SaleCalendar.jsx';
 import { MediaWalkthrough } from './MediaWalkthrough.jsx';
 import { useMediaUploads } from './useMediaUploads.js';
+import { useFileDrop } from './useFileDrop.js';
+import { namedForOthers } from './videosByName.js';
+import { VideosByNameSheet } from './VideosByNameSheet.jsx';
 import { confirmation } from './confirm.js';
 import { IN_POOL, ON_WEBSITE, isForSale, poolItems, onWebsite, openSaleIdSet, pauseSaleIdSet, openEvents, readiness, photosOf, videosOf, shopifyBadge } from './pools.js';
 import { exportPoolToPalmstreet, exportSelectedToPalmstreet, exportPalmstreetCsv } from '../sales/palmstreetExport.js';
@@ -41,6 +44,7 @@ function useStored(key, fallback, allowed) {
 // Palmstreet (the CSV, sale events). Calendar is the third.
 const TABS = ['palmstreet', 'website', 'calendar'];
 const inTab = (tab) => (tab === 'website' ? onWebsite : (i) => !onWebsite(i));
+const inForSale = (i) => !!i.salePool && isForSale(i);
 const withAll = (tabs) => ['all', ...tabs.map((t) => t.id)];
 
 const FILTERS = {
@@ -102,6 +106,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const [pushing, setPushing] = useState(null);         // { done, total } while "Make all live" runs
   const [publishing, setPublishing] = useState(null);   // { picked: ids | null } while confirming for the website
   const [renumbering, setRenumbering] = useState(false);
+  const [byName, setByName] = useState(null);   // files for "Videos by name" ([] = opened empty)
   const [walk, setWalk] = useState(null);   // plant ids going through photos & video
   const syncingRef = useRef(false);
   const pendingRef = useRef(new Set());   // plants to sync once the running sync ends
@@ -198,7 +203,18 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   useEffect(() => { photosMigratedRef.current = status?.photosMigrated !== false; });
   const mergeMedia = useCallback((rows) => onItemsMerged(photosMigratedRef.current
     ? rows : rows.map(({ photoUrls: _drop, ...r }) => r)), [onItemsMerged]);
-  const uploads = useMediaUploads({ onMerged: mergeMedia, onSettled: followShopify, showToast, multiVideo: notesOn });
+  const queue = useMediaUploads({ onMerged: mergeMedia, onSettled: followShopify, showToast, multiVideo: notesOn });
+  // Videos named by plant code can be dropped anywhere here. Dropped on an
+  // open plant but named for others, they go by their names too (true = taken).
+  const uploads = {
+    ...queue,
+    takeByName: (clips, item) => {
+      if (!namedForOthers(clips, item, items, inForSale)) return false;
+      setByName(clips);
+      return true;
+    },
+  };
+  const dropping = useFileDrop((files) => setByName(files));
   const uploadingIds = useMemo(() => new Set(uploads.jobs.map((j) => j.itemId)), [uploads.jobs]);
 
   useEffect(() => {
@@ -568,6 +584,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   };
 
   const openItem = openId ? byId.get(openId) : null;
+  const upNow = uploads.jobs.find((j) => j.kind === 'video' && j.state === 'up');
   const unmigrated = status && status.migrated === false;
   const photosUnmigrated = status && status.migrated !== false && status.photosMigrated === false;
   const notesUnmigrated = status && status.migrated !== false && status.notesMigrated === false;
@@ -636,7 +653,27 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
       {uploads.jobs.length > 0 && (
         <div className="flex items-center gap-2 bg-gray-900 text-white rounded-xl px-3 py-2 text-xs">
           <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-          <span className="flex-1">Uploading {uploads.jobs.length} file{uploads.jobs.length === 1 ? '' : 's'} — keep the app open until it's done.</span>
+          <span className="flex-1">
+            Uploading {uploads.jobs.length} file{uploads.jobs.length === 1 ? '' : 's'}{upNow ? ` (${upNow.label} ${Math.round((upNow.pct || 0) * 100)}%)` : ''} — keep the app open until it's done.
+          </span>
+        </div>
+      )}
+      {uploads.failed.length > 0 && (
+        <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-sm text-red-900">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span className="flex-1 min-w-0 break-words">
+            {uploads.failed.length} upload{uploads.failed.length === 1 ? '' : 's'} didn't go through: {[...new Set(uploads.failed.map((f) => f.label))].slice(0, 12).join(', ')}{new Set(uploads.failed.map((f) => f.label)).size > 12 ? ' …' : ''}. {uploads.failed[0].error}
+          </span>
+          <button type="button" onClick={uploads.retryFailed} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold">Try again</button>
+          <button type="button" aria-label="Dismiss" onClick={uploads.dismissFailed} className="shrink-0 p-1 text-red-700"><X className="w-4 h-4" /></button>
+        </div>
+      )}
+      {dropping && (
+        <div className="fixed inset-0 z-50 bg-emerald-900/60 flex items-center justify-center p-6 pointer-events-none">
+          <div className="rounded-2xl bg-white px-6 py-5 text-center shadow-xl">
+            <p className="font-semibold text-gray-900">Drop the videos</p>
+            <p className="text-sm text-gray-600">Each goes to the plant its file is named for, like <b className="font-mono">C59.mp4</b></p>
+          </div>
         </div>
       )}
 
@@ -725,6 +762,14 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100"
               >
                 <Camera className="w-4 h-4" /> Photos &amp; video ({shown.length})
+              </button>
+            )}
+            {tabItems.length > 0 && (
+              <button
+                type="button" onClick={() => setByName([])} title="Upload many videos at once — each goes to the plant whose code is its file name (or just drag them onto the page)"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100"
+              >
+                <Film className="w-4 h-4" /> Videos by name
               </button>
             )}
             {tab === 'palmstreet' && tabItems.length > 0 && (
@@ -1016,6 +1061,12 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
           onPublish={publish}
           onEventAssign={onEventAssign}
           onEventUnassign={onEventUnassign}
+        />
+      )}
+      {byName && (
+        <VideosByNameSheet
+          files={byName} items={items} list={view === 'calendar' ? inPool : tabItems} forSale={inForSale} uploads={uploads}
+          onClose={() => setByName(null)}
         />
       )}
       {tabFor && picked.length > 0 && (

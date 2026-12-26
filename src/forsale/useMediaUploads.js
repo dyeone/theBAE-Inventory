@@ -19,6 +19,7 @@ import { MAX_PHOTOS, MAX_VIDEOS, photosOf, videosOf } from './pools.js';
 
 const store = {
   jobs: [],
+  failed: [],   // uploads that didn't make it: { key, itemId, kind, label, file, error }
   listeners: new Set(),
   queues: { photo: [], video: [] },
   running: { photo: false, video: false },
@@ -60,7 +61,10 @@ async function pump(lane) {
         }
       } catch (e) {
         if (job.kind === 'op') job.reject(e);
-        else store.cbs.showToast(`${job.label}: ${e.message || 'upload failed'}`, 'error');
+        else {
+          store.failed = [...store.failed, { key: job.key, itemId: job.itemId, kind: job.kind, label: job.label, file: job.file, error: e.message || 'upload failed' }];
+          store.cbs.showToast(`${job.label}: ${e.message || 'upload failed'}`, 'error');
+        }
       }
       if (job.preview) URL.revokeObjectURL(job.preview);
       setJobs((l) => l.filter((j) => j.key !== job.key));
@@ -142,11 +146,29 @@ function photoOp(itemId, run) {
   });
 }
 
+// Send the failed ones again, or forget them.
+function retryFailed() {
+  const again = store.failed.map(({ error: _e, ...j }) => ({
+    ...j, key: `r${++store.seq}`, preview: j.kind === 'photo' ? URL.createObjectURL(j.file) : null, pct: j.kind === 'video' ? 0 : null, state: 'queued',
+  }));
+  store.failed = [];
+  for (const j of again) store.queues[j.kind].push(j);
+  setJobs((l) => [...l, ...again]);
+  pump('photo');
+  pump('video');
+}
+function dismissFailed() {
+  store.failed = [];
+  setJobs((l) => l);
+}
+
 const subscribe = (l) => { store.listeners.add(l); return () => store.listeners.delete(l); };
 const snapshot = () => store.jobs;
+const failedSnapshot = () => store.failed;
 
 export function useMediaUploads({ onMerged, onSettled, showToast, multiVideo = true }) {
   const jobs = useSyncExternalStore(subscribe, snapshot);
+  const failed = useSyncExternalStore(subscribe, failedSnapshot);
   useEffect(() => { store.cbs = { onMerged, onSettled, showToast, multiVideo }; });
-  return { jobs, addPhotos, addVideos, photoOp, multiVideo };
+  return { jobs, failed, retryFailed, dismissFailed, addPhotos, addVideos, photoOp, multiVideo };
 }
