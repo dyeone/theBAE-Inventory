@@ -12,13 +12,13 @@ const ant = (over = {}) => ({ variety: 'Anthurium', ...over });
 const at = (item) => websiteTabOf(item, sellers).label;
 
 test('the tabs, in the order asked for', () => {
-  assert.deepEqual(PLANT_TABS.map((t) => t.label), ['Anthurium', 'Begonia', 'Philodendron', 'Monstera', 'Other plants']);
+  assert.deepEqual(PLANT_TABS.map((t) => t.label), ['Anthurium', 'Begonia', 'Philodendron', 'Monstera', 'Alocasia', 'Other plants']);
   assert.deepEqual(ANTHURIUM_TABS.map((t) => t.label), ['Equator', 'Florain', 'Sunny Spot', 'Others']);
 });
 
 test('the type of plant decides the top tab; one without a tab is in Other plants', () => {
   for (const [variety, tab] of [['Anthurium', 'anthurium'], ['Begonia', 'begonia'], ['Philodendron', 'philodendron'], ['Monstera', 'monstera'],
-    [' monstera ', 'monstera'], ['Alocasia', 'rest'], ['Hoya', 'rest'], ['', 'rest'], [null, 'rest']]) assert.equal(plantTabOf({ variety }), tab, String(variety));
+    [' monstera ', 'monstera'], ['Alocasia', 'alocasia'], ['Hoya', 'rest'], ['', 'rest'], [null, 'rest']]) assert.equal(plantTabOf({ variety }), tab, String(variety));
   assert.equal(plantTabOf(undefined), 'rest');
   assert.equal(isAnthurium(ant()), true);
   assert.equal(isAnthurium({ variety: 'Alocasia', name: 'Anthurium look-alike' }), false);
@@ -58,7 +58,7 @@ test('what shows in each tab: Anthurium has all of its own, and every plant is i
   assert.equal(shown('all'), 8);
   assert.equal(shown('anthurium'), 4);
   assert.deepEqual(ANTHURIUM_TABS.map((t) => shown('anthurium', t.id)), [0, 2, 1, 1]);
-  assert.deepEqual(PLANT_TABS.map((t) => shown(t.id)), [4, 1, 0, 2, 1]);
+  assert.deepEqual(PLANT_TABS.map((t) => shown(t.id)), [4, 1, 0, 2, 0, 1]);
   const n = websiteTabCounts(mixed, sellers);
   for (const t of PLANT_TABS) assert.equal(n.get(t.id), shown(t.id), t.id);
   for (const t of ANTHURIUM_TABS) assert.equal(n.get(t.id), shown('anthurium', t.id), t.id);
