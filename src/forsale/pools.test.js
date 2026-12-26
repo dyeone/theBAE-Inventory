@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { shopifyBadge } from './pools.js';
+import { publishAll, pushAllQuestion } from './publish.js';
 
 const up = { productId: 'p', status: 'ACTIVE', qty: 1, price: '40.00', photoUrls: ['a'], publishedTo: ['x'] };
 const plant = (over = {}) => ({ salePool: 'shopify', status: 'available', listingPrice: 40, photoUrls: ['a'], shopify: null, ...over });
@@ -25,4 +26,20 @@ test('one that is not ready, or is in a live, cannot be confirmed', () => {
   assert.deepEqual(badge(plant({ shopify: { ...up, error: 'x' } })), ['Failed', true]);
   assert.deepEqual(badge(plant({ photoUrls: [], shopify: { error: 'x' } })), ['Failed', false]);
   assert.equal(shopifyBadge(plant(), new Set(), false).confirm, undefined);
+});
+
+test('"Push all" says what goes, what does not, and what is not on screen', () => {
+  assert.equal(pushAllQuestion([plant()]), 'Push 1 plant to the website? Buyers see it right away.\n\n1 new');
+  const q = pushAllQuestion([plant(), plant({ shopify: up }), plant()], { waiting: 1, elsewhere: 4 });
+  assert.match(q, /Push 3 plants/);
+  assert.match(q, /2 new · 1 already live, with changes/);
+  assert.match(q, /1 plant not ready/);
+  assert.match(q, /4 more are ready on other tabs/);
+});
+
+test('progress counts the plants that are live so far', async () => {
+  const seen = [];
+  const send = async (plants) => ({ live: [plants[0].id], remaining: plants.slice(1).map((p) => p.id) });
+  await publishAll(['a', 'b', 'c'].map((id) => plant({ id })), { send, onProgress: (n) => seen.push(n) });
+  assert.deepEqual(seen, [1, 2, 3]);
 });

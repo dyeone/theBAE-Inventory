@@ -7,7 +7,7 @@ import { Modal } from '../ui/Modal.jsx';
 import { SellerIntakeModal } from '../sales/SellerIntakeModal.jsx';
 import { EventChoices } from './EventChoices.jsx';
 import { PublishSheet } from './PublishSheet.jsx';
-import { publishAll } from './publish.js';
+import { isUp, publishAll, pushAllQuestion } from './publish.js';
 import { WebsiteTabChoices } from './WebsiteTabChoices.jsx';
 import { WebsiteTabs } from './WebsiteTabs.jsx';
 import { api } from '../api.js';
@@ -99,6 +99,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const [syncing, setSyncing] = useState(false);
   const [justAdded, setJustAdded] = useState([]);
   const [justVerb, setJustVerb] = useState('Added');   // what the print prompt says happened
+  const [pushing, setPushing] = useState(null);         // { done, total } while "Push all" runs
   const [publishing, setPublishing] = useState(null);   // { picked: ids | null } while confirming for the website
   const [renumbering, setRenumbering] = useState(false);
   const [walk, setWalk] = useState(null);   // plant ids going through photos & video
@@ -209,9 +210,9 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
 
   // An admin confirmed these: put them on the website as they stand. true =
   // all of them went.
-  const publish = useCallback(async (list) => {
+  const publish = useCallback(async (list, onProgress) => {
     try {
-      const r = await publishAll(list, { send: api.poolPublish, onItems: onItemsMerged });
+      const r = await publishAll(list, { send: api.poolPublish, onItems: onItemsMerged, onProgress });
       const n = r.live.length;
       const sku = (x) => { const i = byIdRef.current.get(x.id); return i?.saleCode || x.sku || i?.sku || 'a plant'; };
       const bad = r.errors[0] ? `${r.errors.length} failed — ${sku(r.errors[0])}: ${r.errors[0].error}`
@@ -399,6 +400,21 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const canConfirm = (i) => canWebsite && onWebsite(i) && !uploadingIds.has(i.id) && !!shopifyBadge(i, pausedSaleIds, shopifyOn).confirm;
   const toPublish = tab === 'website' ? shown.filter(canConfirm) : [];
   const pickedPublish = picked.filter(canConfirm);
+  // Every plant shown that's ready, in one go. Still a person's decision: it
+  // only runs from the button, after they say yes.
+  const pushAll = async () => {
+    const list = toPublish;
+    if (pushing || !list.length) return;
+    const waiting = shown.filter((i) => !canConfirm(i) && !(isUp(i) && shopifyBadge(i, pausedSaleIds, shopifyOn).tone === 'ok')).length;
+    if (!window.confirm(pushAllQuestion(list, { waiting, elsewhere: listItems.filter(canConfirm).length - list.length }))) return;
+    stopSelecting();
+    setPushing({ done: 0, total: list.length });
+    try {
+      await publish(list, (done) => setPushing({ done, total: list.length }));
+    } finally {
+      setPushing(null);
+    }
+  };
   const toggleSel = (id) => setSel((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const stopSelecting = () => { setSelecting(false); setSel(new Set()); setEditing(false); setEventFor(false); setTabFor(null); };
   // A new list starts with nothing selected (and its own filters).
@@ -656,13 +672,24 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                 <CheckCheck className="w-4 h-4" /> Confirm plants ({toConfirm.length})
               </button>
             )}
-            {toPublish.length > 0 && (
-              <button
-                type="button" onClick={() => { stopSelecting(); setPublishing({ picked: null }); }}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg bg-emerald-600 active:bg-emerald-700 text-white text-sm font-semibold"
-              >
-                <Globe className="w-4 h-4" /> Confirm for website ({toPublish.length})
-              </button>
+            {(pushing || toPublish.length > 0) && (
+              <div className="w-full sm:w-auto flex gap-2">
+                <button
+                  type="button" onClick={pushAll} disabled={!!pushing}
+                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg bg-emerald-600 active:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-70"
+                >
+                  {pushing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
+                  {pushing ? `Pushing… ${pushing.done} of ${pushing.total} live` : `Push all to website (${toPublish.length})`}
+                </button>
+                {!pushing && (
+                  <button
+                    type="button" onClick={() => { stopSelecting(); setPublishing({ picked: null }); }} title="Look at each plant and tick the ones to push"
+                    className="inline-flex items-center justify-center px-3 py-2.5 sm:py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100"
+                  >
+                    Choose
+                  </button>
+                )}
+              </div>
             )}
             {(tab === 'palmstreet' || canWebsite) && (
               <>

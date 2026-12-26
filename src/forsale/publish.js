@@ -16,8 +16,9 @@ export const seenOf = (i) => ({
 });
 
 // Publish them, batch after batch, waiting out a sync that's running. Stops
-// when a round gets nowhere. send(plants) = api.poolPublish; onItems(rows).
-export async function publishAll(items, { send, onItems, wait = (ms) => new Promise((r) => setTimeout(r, ms)), maxWaits = 15 }) {
+// when a round gets nowhere. send(plants) = api.poolPublish; onItems(rows);
+// onProgress(how many are live so far).
+export async function publishAll(items, { send, onItems, onProgress, wait = (ms) => new Promise((r) => setTimeout(r, ms)), maxWaits = 15 }) {
   const out = { live: [], skipped: [], errors: [], remaining: [] };
   let left = items.map(seenOf);
   let waits = 0;
@@ -25,6 +26,7 @@ export async function publishAll(items, { send, onItems, wait = (ms) => new Prom
     const r = await send(left);
     if (r.items?.length) onItems?.(r.items);
     out.live.push(...(r.live || []));
+    onProgress?.(out.live.length);
     out.skipped.push(...(r.skipped || []));
     out.errors.push(...(r.errors || []));
     const next = left.filter((p) => (r.remaining || []).includes(p.id));
@@ -36,4 +38,19 @@ export async function publishAll(items, { send, onItems, wait = (ms) => new Prom
   }
   out.remaining = left.map((p) => p.id);
   return out;
+}
+
+// What "Push all to website" asks before it does anything. items: the ones
+// about to go; waiting: on the list shown but not ready; elsewhere: ready, but
+// on another tab or filtered out.
+export function pushAllQuestion(items, { waiting = 0, elsewhere = 0 } = {}) {
+  const n = items.length;
+  const changed = items.filter(isUp).length;
+  const plants = (k) => `${k} plant${k === 1 ? '' : 's'}`;
+  return [
+    `Push ${plants(n)} to the website? Buyers see ${n === 1 ? 'it' : 'them'} right away.`,
+    [n - changed ? `${n - changed} new` : '', changed ? `${changed} already live, with changes` : ''].filter(Boolean).join(' · '),
+    waiting ? `${plants(waiting)} not ready (needs a price or photo, still uploading, or in a sale event) — not pushed.` : '',
+    elsewhere ? `Only the plants shown now: ${elsewhere} more ${elsewhere === 1 ? 'is' : 'are'} ready on other tabs or filters.` : '',
+  ].filter(Boolean).join('\n\n');
 }
