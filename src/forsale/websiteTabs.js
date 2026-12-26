@@ -2,10 +2,10 @@
 // list in this app; a plant's listing on the store is the same whichever tab
 // it's in. Two rows (2026-12-25, operator: "should be anthurium, begonia,
 // philodendron, monstera, under anthurium there will be equator, florain,
-// sunnyspot and others"):
+// sunnyspot and others", then "also alocasia"):
 //
 // PLANT_TABS — the type of plant, read off its variety, so nobody picks it.
-// Types without a tab of their own (Alocasia, Hoya …) are in Other plants,
+// Types without a tab of their own (Hoya …) are in Other plants,
 // which only shows while something's in it.
 //
 // ANTHURIUM_TABS — under Anthurium, by where the plant came from. One put in
@@ -22,6 +22,7 @@ export const PLANT_TABS = [
   { id: 'begonia', label: 'Begonia' },
   { id: 'philodendron', label: 'Philodendron' },
   { id: 'monstera', label: 'Monstera' },
+  { id: 'alocasia', label: 'Alocasia' },
   { id: 'rest', label: 'Other plants' },
 ];
 // ids: keep in step with ANTHURIUM_TABS in api/_lib/websiteTab.js.

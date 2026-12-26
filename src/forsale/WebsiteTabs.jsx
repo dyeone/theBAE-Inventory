@@ -8,7 +8,7 @@ const ALL = { id: 'all', label: 'All' };
 // smaller switch, so it reads as part of the open tab.
 const TOP = {
   row: '-mx-1 px-1',
-  tab: (on) => `grow sm:grow-0 flex flex-col sm:flex-row items-center sm:gap-1 px-1.5 sm:px-4 py-1.5 sm:py-2 border-b-2 text-[13px] sm:text-sm font-semibold ${on ? 'border-gray-900 text-gray-900' : 'border-gray-200 text-gray-500'}`,
+  tab: (on) => `grow sm:grow-0 flex flex-col sm:flex-row items-center sm:gap-1 px-1 sm:px-4 py-1.5 sm:py-2 border-b-2 text-xs sm:text-sm font-semibold ${on ? 'border-gray-900 text-gray-900' : 'border-gray-200 text-gray-500'}`,
   end: <span className="hidden sm:block flex-1 border-b-2 border-gray-200" />,
 };
 const UNDER = {
