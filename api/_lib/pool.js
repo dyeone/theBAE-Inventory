@@ -15,6 +15,7 @@ import { fetchAllById } from './fetchAll.js';
 import { CODE_LETTERS, SERIES_MAX, parseSeriesCode, seriesCode, nextSeries, seriesMax } from './saleCode.js';
 import { shopifyConfig, shopifyPublicState, reconcileShopify, pullShopifyOrders, dismissShopifyProblems, eventHolds } from './shopify.js';
 import { refreshPhotoUrls } from './itemPhotos.js';
+import { WEBSITE_TABS, writeWebsiteTab } from './websiteTab.js';
 
 export const POOLS = ['palmstreet', 'shopify'];
 // A plant can join a pool while it's in stock and in no box.
@@ -228,17 +229,22 @@ export async function poolRenumber(req, res, user, brandId) {
   return res.status(200).json({ items: items.map(stripCosts(user)) });
 }
 
-// POST { action: 'pool-set', itemIds, pool: 'palmstreet' | 'shopify' | null }
+// POST { action: 'pool-set', itemIds, pool: 'palmstreet' | 'shopify' | null,
+//        websiteTab? }
 // Put plants into the pool (coding them on the way in), push them to the
 // website ('shopify') or take them off it ('palmstreet'), or take them out
 // of For Sale (null). Shopify listings follow right away when the store is
 // connected (best effort — a failure is stored on the plant and retried by
-// the next sync).
+// the next sync). websiteTab, with 'shopify' only: the tab of the Website
+// list they go in (websiteTab.js) — plants already on the website just move
+// to it; without it they sort themselves.
 export async function poolSet(req, res, user, brandId) {
   requireForSaleUser(user);
   const ids = idList(req.body?.itemIds);
   const pool = req.body?.pool ?? null;
   if (pool !== null && !POOLS.includes(pool)) throw fail(400, 'pool must be palmstreet, shopify or null');
+  const websiteTab = req.body?.websiteTab ?? null;
+  if (websiteTab !== null && (pool !== 'shopify' || !WEBSITE_TABS.includes(websiteTab))) throw fail(400, `websiteTab must be one of ${WEBSITE_TABS.join(', ')}, for plants on the website`);
   const webOk = runsWebsite(user);
   if (pool === 'shopify' && !webOk) throw fail(403, 'Only an admin can push plants to the website');
   await ensureMigrated(brandId);
@@ -267,6 +273,8 @@ export async function poolSet(req, res, user, brandId) {
       else ok.push(r);
     }
     if (ok.length) {
+      // The tab first: if it can't be saved, nothing has joined or moved yet.
+      if (websiteTab) await writeWebsiteTab(brandId, ok, websiteTab, user);
       // Codes: a plant joining takes the next code of the current letter (a
       // new letter if the pool was empty), unless it already holds one of
       // that letter (out and back in again); one already in the pool keeps
@@ -323,9 +331,13 @@ export async function poolSet(req, res, user, brandId) {
     if (!webOk) for (const id of out) if (!got.has(id) && byId.get(id)?.salePool) skipped.push({ id, sku: byId.get(id).sku, reason: 'changed under you — reload' });
   }
 
-  // Shopify follows: anything that entered or left the Shopify pool.
+  // Shopify follows: anything that entered or left the Shopify pool. (One
+  // that only moved between the Website list's tabs has nothing to sync.)
   let shopify = null;
-  const touched = changed.filter((id) => byId.get(id)?.salePool === 'shopify' || pool === 'shopify');
+  const touched = changed.filter((id) => {
+    const was = byId.get(id)?.salePool === 'shopify';
+    return pool === 'shopify' ? !(was && websiteTab) : was;
+  });
   if (touched.length && shopifyConfig(brandId)) {
     shopify = await reconcileShopify(brandId, { itemIds: touched, user, budgetMs: 25000 }).catch((e) => ({ error: e.message }));
   }

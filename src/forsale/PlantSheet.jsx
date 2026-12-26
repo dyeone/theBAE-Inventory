@@ -7,6 +7,8 @@ import { IN_POOL, ON_WEBSITE, onWebsite, shopifyBadge, money, openEvents, isWebs
 import { bulkChanges, draftOf, listingName, readPrice } from './bulkEdit.js';
 import { confirmation, confirmRow } from './confirm.js';
 import { EventChoices } from './EventChoices.jsx';
+import { WebsiteTabChoices } from './WebsiteTabChoices.jsx';
+import { websiteTab } from './websiteTabs.js';
 import { canGoLive } from '../sales/liveStatus.js';
 
 const TONE_TEXT = { ok: 'text-green-700', wait: 'text-gray-600', warn: 'text-amber-700', error: 'text-red-700' };
@@ -16,12 +18,14 @@ const TONE_TEXT = { ok: 'text-green-700', wait: 'text-gray-600', warn: 'text-amb
 // website (push it there / take it off — admins only — and what its listing
 // is doing), its sale event, and tag.
 // canWebsite: may push to / take off the website (the CEO can't, 2026-11-20).
+// websiteTabId: the Website list's tab it's in (websiteTabs.js); null = not on
+// the website, or a brand without them.
 // notesOn: migration 0055 is in (staffNote exists).
 // review: the CEO's version (2026-12-18) — confirm the name, the price and the
 // sale event, then on to the next plant: { by, left, hasNext, onNext }. null =
 // the admin's version.
 export function PlantSheet({
-  item, sales, openSaleIds, pausedSaleIds, shopifyConnected, canWebsite, notesOn, showToast, uploads,
+  item, sales, openSaleIds, pausedSaleIds, shopifyConnected, canWebsite, websiteTabId = null, notesOn, showToast, uploads,
   review, onClose, onMerged, onSyncShopify, onPrintLabel, onSetPool, onEventAssign, onEventUnassign,
 }) {
   const [name, setName] = useState(listingName(item));
@@ -32,6 +36,7 @@ export function PlantSheet({
   const [noteBusy, setNoteBusy] = useState(false);
   const savedNote = useRef(item.staffNote || '');
   const [poolBusy, setPoolBusy] = useState(false);
+  const [tabBusy, setTabBusy] = useState(null);   // the Website tab being saved
   const [eventBusy, setEventBusy] = useState(null);
   const [noEvent, setNoEvent] = useState(false);   // "No event" tapped on a plant that's in none
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -152,6 +157,16 @@ export function PlantSheet({
     }
   };
 
+  const pickTab = async (id) => {
+    if (id === websiteTabId) return;
+    setTabBusy(id);
+    try {
+      await onSetPool([item.id], ON_WEBSITE, { websiteTab: id });
+    } finally {
+      setTabBusy(null);
+    }
+  };
+
   const priceDirty = price !== '' && Number(price) !== Number(item.listingPrice);
   const nameDirty = name.replace(/\s+/g, ' ').trim() !== listingName(item);
 
@@ -186,18 +201,21 @@ export function PlantSheet({
   );
   const websiteBlock = (
     <div>
-      <label className="block text-xs font-semibold text-gray-600 mb-1">Website</label>
+      <div className="text-xs font-semibold text-gray-600 mb-1">Website{canWebsite && websiteTabId ? ' tab' : ''}</div>
       {!canWebsite ? (
         <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
-          {web ? 'On the website.' : 'Not on the website.'} <span className="text-gray-500">Only an admin can {web ? 'take it off' : 'push it there'}.</span>
+          {web ? `On the website${websiteTabId ? `, in ${websiteTab(websiteTabId).label}` : ''}.` : 'Not on the website.'} <span className="text-gray-500">Only an admin can {web ? 'take it off' : 'push it there'}.</span>
         </p>
       ) : web ? (
-        <button
-          type="button" disabled={poolBusy} onClick={() => setPool(IN_POOL)}
-          className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg border-2 border-gray-200 text-sm font-semibold text-gray-700 active:bg-gray-50 disabled:opacity-50"
-        >
-          {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />} Take off website — move to Palmstreet
-        </button>
+        <div className="space-y-2">
+          {websiteTabId && <WebsiteTabChoices value={websiteTabId} busy={tabBusy} disabled={poolBusy} onPick={pickTab} />}
+          <button
+            type="button" disabled={poolBusy || !!tabBusy} onClick={() => setPool(IN_POOL)}
+            className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg border-2 border-gray-200 text-sm font-semibold text-gray-700 active:bg-gray-50 disabled:opacity-50"
+          >
+            {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />} Take off website — move to Palmstreet
+          </button>
+        </div>
       ) : (
         <button
           type="button" disabled={poolBusy} onClick={() => setPool(ON_WEBSITE)}
