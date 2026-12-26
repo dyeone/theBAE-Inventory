@@ -15,7 +15,7 @@ import { fetchAllById } from './fetchAll.js';
 import { CODE_LETTERS, SERIES_MAX, parseSeriesCode, seriesCode, nextSeries, seriesMax } from './saleCode.js';
 import { shopifyConfig, shopifyPublicState, reconcileShopify, pullShopifyOrders, dismissShopifyProblems, eventHolds } from './shopify.js';
 import { refreshPhotoUrls } from './itemPhotos.js';
-import { WEBSITE_TABS, writeWebsiteTab } from './websiteTab.js';
+import { ANTHURIUM_TABS, writeWebsiteTab } from './websiteTab.js';
 
 export const POOLS = ['palmstreet', 'shopify'];
 // A plant can join a pool while it's in stock and in no box.
@@ -235,16 +235,17 @@ export async function poolRenumber(req, res, user, brandId) {
 // website ('shopify') or take them off it ('palmstreet'), or take them out
 // of For Sale (null). Shopify listings follow right away when the store is
 // connected (best effort — a failure is stored on the plant and retried by
-// the next sync). websiteTab, with 'shopify' only: the tab of the Website
-// list they go in (websiteTab.js) — plants already on the website just move
-// to it; without it they sort themselves.
+// the next sync). websiteTab, with 'shopify' only: the Anthurium tab of the
+// Website list they go in (websiteTab.js) — ones already on the website just
+// move to it; without it they sort themselves. The other types of plant in
+// the call aren't touched by it.
 export async function poolSet(req, res, user, brandId) {
   requireForSaleUser(user);
   const ids = idList(req.body?.itemIds);
   const pool = req.body?.pool ?? null;
   if (pool !== null && !POOLS.includes(pool)) throw fail(400, 'pool must be palmstreet, shopify or null');
   const websiteTab = req.body?.websiteTab ?? null;
-  if (websiteTab !== null && (pool !== 'shopify' || !WEBSITE_TABS.includes(websiteTab))) throw fail(400, `websiteTab must be one of ${WEBSITE_TABS.join(', ')}, for plants on the website`);
+  if (websiteTab !== null && (pool !== 'shopify' || !ANTHURIUM_TABS.includes(websiteTab))) throw fail(400, `websiteTab must be one of ${ANTHURIUM_TABS.join(', ')}, for plants on the website`);
   const webOk = runsWebsite(user);
   if (pool === 'shopify' && !webOk) throw fail(403, 'Only an admin can push plants to the website');
   await ensureMigrated(brandId);
