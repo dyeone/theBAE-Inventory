@@ -64,7 +64,7 @@ process.env.SHOPIFY_ADMIN_TOKEN_BAE = 'unit-test-token';
 process.env.SHOPIFY_API_VERSION = '2026-10';
 delete process.env.SHOPIFY_CLIENT_ID_BAE;
 delete process.env.SHOPIFY_CLIENT_SECRET_BAE;
-const { pullShopifyOrders, reconcileShopify, channelsOf, missingChannels, desiredListing } = await import('./shopify.js');
+const { pullShopifyOrders, reconcileShopify, labelFieldsOf, labelsFor, channelsOf, missingChannels, desiredListing } = await import('./shopify.js');
 after(() => {
   for (const [key, value] of Object.entries(oldEnv)) {
     if (value === undefined) delete process.env[key];
@@ -479,12 +479,30 @@ function listedPlant(shopify) {
   });
 }
 
+// The store's side of species + brand: its product fields (state.fields), and
+// the tags and field values each product ends up with (state.store).
+function labelAnswer(state, operation, variables) {
+  if (operation === 'Fields') {
+    if (state.fieldsDown) return { errors: [{ message: 'Fields unavailable' }] };
+    return { data: { metafieldDefinitions: { nodes: copy(state.fields || []) } } };
+  }
+  if (operation !== 'Labels') return null;
+  if (state.refuseLabels) return { data: { tagsRemove: { userErrors: [] }, tagsAdd: { userErrors: [{ message: 'Tags refused' }] } } };
+  const p = (state.store ||= {})[variables.id] ||= { tags: [], fields: {} };
+  p.tags = [...new Set([...p.tags.filter((t) => !variables.drop.includes(t)), ...variables.tags])];
+  assert.equal(variables.hasFields, variables.fields.length > 0);
+  for (const f of variables.fields) { assert.equal(f.ownerId, variables.id); p.fields[`${f.namespace}.${f.key}`] = f.value; }
+  return { data: { tagsRemove: { userErrors: [] }, tagsAdd: { userErrors: [] }, ...(variables.hasFields ? { metafieldsSet: { userErrors: [] } } : {}) } };
+}
+
 async function reconcile(state, refuse = []) {
   current = state;
   const fetchMock = mock.method(globalThis, 'fetch', async (url, options) => {
     const { query, variables } = JSON.parse(options.body);
     const operation = query.match(/(?:query|mutation)\s+(\w+)/)?.[1];
     state.requests.push({ operation, variables });
+    const label = labelAnswer(state, operation, variables);
+    if (label) return new Response(JSON.stringify(label), { status: 200, headers: { 'Content-Type': 'application/json' } });
     let data;
     if (operation === 'Pubs') data = { publications: { nodes: copy(PUBLICATIONS) } };
     else if (operation === 'Pub') {
@@ -562,6 +580,8 @@ async function stockPass(state, { stockOnly = true, remoteStatus = 'ACTIVE', fai
     state.requests.push({ operation, variables });
     if (flipOn?.(operation, variables)) state.tables.inventory_items[0].status = 'sold';
     const userErrors = operation === failOperation ? [{ message: 'Test failure', code: 'INVALID' }] : [];
+    const label = labelAnswer(state, operation, variables);
+    if (label) return new Response(JSON.stringify(label), { status: 200, headers: { 'Content-Type': 'application/json' } });
     let data;
     if (operation === 'Pubs') data = { publications: { nodes: copy(PUBLICATIONS) } };
     else if (operation === 'SoldOutProduct') {
@@ -718,4 +738,114 @@ test('a legacy sale archive respects a manual Shopify draft during zeroing', asy
   await stockPass(state, { remoteStatus: (read) => read === 1 ? 'ARCHIVED' : 'DRAFT' });
   assert.equal(requests(state, 'St').length, 0);
   assert.equal(state.tables.inventory_items[0].shopify.status, 'DRAFT');
+});
+
+// ─── Species + brand on every BAE listing ────────────────────────────────────
+const FIELD = (name, over = {}) => ({ name, namespace: 'custom', key: name.toLowerCase(), type: { name: 'single_line_text_field' }, validations: [], ...over });
+const ONLINE = { publishedTo: [PUB(1), PUB(2), PUB(3), PUB(4)] };
+const P1 = 'gid://shopify/Product/1';
+function labelScenario(over = {}, fields = [FIELD('Species'), FIELD('Brand')]) {
+  const state = channelScenario(ONLINE);
+  Object.assign(state.tables.inventory_items[0], { variety: 'Anthurium', ...over });
+  state.tables.sellers = [{ id: 's1', brandId: 'bae', name: 'Sunny spot' }];
+  state.fields = fields;
+  state.store = { [P1]: { tags: ['plant-inventory', 'C58', 'Rare'], fields: {} } };
+  return state;
+}
+const shopState = (state) => state.tables.app_settings.find((r) => r.id === 'shopify:bae').data;
+const refetchFields = (state) => { shopState(state).labelFieldsAt = '2026-01-01T00:00:00Z'; };
+
+test('a listing already up gets its species and brand, once; Others is theBAE', async () => {
+  const state = labelScenario();
+  assert.deepEqual((await reconcile(state)).errors, []);
+  assert.deepEqual(state.store[P1], { tags: ['plant-inventory', 'C58', 'Rare', 'Anthurium', 'theBAE'], fields: { 'custom.species': 'Anthurium', 'custom.brand': 'theBAE' } });
+  assert.equal(shopState(state).lastError, null);
+  // Nothing else about the listing is touched, and a second sync asks nothing.
+  assert.deepEqual(state.requests.map((r) => r.operation).filter((o) => !['Pubs', 'Fields'].includes(o)), ['Labels']);
+  state.requests = [];
+  await reconcile(state);
+  assert.deepEqual(state.requests, []);
+});
+
+test('each group is its brand, and a plant moved to another swaps it', async () => {
+  const state = labelScenario({ sellerId: 's1' });
+  state.store[P1].tags.push('Florain', 'Queen BAE');   // put on by hand in Shopify
+  await reconcile(state);
+  assert.deepEqual(state.store[P1].tags, ['plant-inventory', 'C58', 'Rare', 'Queen BAE', 'Anthurium', 'Sunnyspot']);
+  state.tables.inventory_items[0].listingDetails = { websiteTab: 'equator' };
+  await reconcile(state);
+  assert.deepEqual(state.store[P1].tags, ['plant-inventory', 'C58', 'Rare', 'Queen BAE', 'Anthurium', 'Equator']);
+  assert.equal(state.store[P1].fields['custom.brand'], 'Equator');
+});
+
+test('without the fields the tags still go; added later, they are filled in', async () => {
+  const state = labelScenario({ variety: 'Begonia' }, []);
+  await reconcile(state);
+  assert.deepEqual(state.store[P1], { tags: ['plant-inventory', 'C58', 'Rare', 'Begonia', 'theBAE'], fields: {} });
+  state.fields = [FIELD('Species'), FIELD('Brand')];
+  refetchFields(state);
+  await reconcile(state);
+  assert.deepEqual(state.store[P1].fields, { 'custom.species': 'Begonia', 'custom.brand': 'theBAE' });
+});
+
+test('if the fields cannot be looked up the tags still go, and it says so', async () => {
+  const state = labelScenario();
+  state.fieldsDown = true;
+  assert.deepEqual((await reconcile(state)).errors, []);
+  assert.deepEqual(state.store[P1].tags.slice(-2), ['Anthurium', 'theBAE']);
+  assert.match(shopState(state).lastError, /Species and Brand fields/);
+});
+
+test('a field with choices takes them as spelled there; a missing one is named until it is added', async () => {
+  const choices = (list) => ({ validations: [{ name: 'choices', value: JSON.stringify(list) }] });
+  const state = labelScenario({ sellerId: 's1' }, [FIELD('Species', { type: { name: 'list.single_line_text_field' } }), FIELD('Brand', choices(['Florain', 'Sunny Spot']))]);
+  await reconcile(state);
+  assert.deepEqual(state.store[P1].fields, { 'custom.species': '["Anthurium"]', 'custom.brand': 'Sunny Spot' });
+  state.tables.inventory_items[0].sellerId = null;
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual((await reconcile(state)).errors, []);
+    assert.match(shopState(state).lastError, /Brand field has no choice "theBAE"/);
+  }
+  state.fields[1] = FIELD('Brand', choices(['Florain', 'theBAE®']));
+  refetchFields(state);
+  await reconcile(state);
+  assert.equal(state.store[P1].fields['custom.brand'], 'theBAE®');
+  assert.equal(shopState(state).lastError, null);
+});
+
+test('the fields are found by name or key; other apps\' and Shopify\'s own do not win', () => {
+  const found = labelFieldsOf([
+    FIELD('Brand', { namespace: 'app--12--x' }), FIELD('Plant species', { namespace: 'shopify', type: { name: 'list.metaobject_reference' } }),
+    FIELD('Species', { key: 'species_1' }), FIELD('Label', { key: 'brand' }), FIELD('Brand story'),
+  ]);
+  assert.deepEqual([found.species.key, found.brand.name], ['species_1', 'Label']);
+  assert.deepEqual(labelFieldsOf([FIELD('Colour')]), {});
+  const l = labelsFor({ variety: 'Hoya' }, new Map(), labelFieldsOf([FIELD('Brand', { type: { name: 'metaobject_reference' } })]));
+  assert.deepEqual([l.tags, l.fields, l.notes.length], [['Hoya', 'theBAE'], [], 1]);
+});
+
+test('a listing whose labels are refused stays up, is marked, and is tried again', async () => {
+  const state = labelScenario();
+  state.refuseLabels = true;
+  assert.match((await reconcile(state)).errors[0].error, /species and brand: Tags refused/);
+  const sh = () => state.tables.inventory_items[0].shopify;
+  assert.deepEqual([sh().status, sh().qty, sh().labels], ['ACTIVE', 1, undefined]);
+  state.refuseLabels = false;
+  assert.deepEqual((await reconcile(state)).errors, []);
+  assert.equal(sh().error, null);
+  assert.ok(sh().labels.key);
+});
+
+test('sold-out listings get them too, and are never taken down over it', async () => {
+  for (const refuse of [true, false]) {
+    const item = retentionPlant(); item.status = 'sold'; item.variety = 'Anthurium'; item.source = 'Florian';
+    const state = scenario({ items: [item] });
+    Object.assign(state, { fields: [FIELD('Species'), FIELD('Brand')], refuseLabels: refuse });
+    await stockPass(state, { stockOnly: false });
+    assert.equal(state.tables.inventory_items[0].shopify.status, 'ACTIVE');
+    assert.equal(state.tables.inventory_items[0].shopify.qty, 0);
+    assert.equal(requests(state, 'St').length, 0);
+    if (refuse) assert.match(shopState(state).lastError, /species and brand/);
+    else assert.deepEqual(state.store[P1].fields, { 'custom.species': 'Anthurium', 'custom.brand': 'Florain' });
+  }
 });

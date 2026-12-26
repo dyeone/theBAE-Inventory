@@ -236,8 +236,8 @@ export async function poolRenumber(req, res, user, brandId) {
 // of For Sale (null). Shopify listings follow right away when the store is
 // connected (best effort — a failure is stored on the plant and retried by
 // the next sync). websiteTab, with 'shopify' only: the Anthurium tab of the
-// Website list they go in (websiteTab.js) — ones already on the website just
-// move to it; without it they sort themselves. The other types of plant in
+// Website list they go in (websiteTab.js), their Brand on the store — ones
+// already on the website just move to it; without it they sort themselves. The other types of plant in
 // the call aren't touched by it.
 export async function poolSet(req, res, user, brandId) {
   requireForSaleUser(user);
@@ -332,13 +332,10 @@ export async function poolSet(req, res, user, brandId) {
     if (!webOk) for (const id of out) if (!got.has(id) && byId.get(id)?.salePool) skipped.push({ id, sku: byId.get(id).sku, reason: 'changed under you — reload' });
   }
 
-  // Shopify follows: anything that entered or left the Shopify pool. (One
-  // that only moved between the Website list's tabs has nothing to sync.)
+  // Shopify follows: anything that entered or left the Shopify pool, or moved
+  // between the Website list's tabs (its Brand there changes).
   let shopify = null;
-  const touched = changed.filter((id) => {
-    const was = byId.get(id)?.salePool === 'shopify';
-    return pool === 'shopify' ? !(was && websiteTab) : was;
-  });
+  const touched = changed.filter((id) => pool === 'shopify' || byId.get(id)?.salePool === 'shopify');
   if (touched.length && shopifyConfig(brandId)) {
     shopify = await reconcileShopify(brandId, { itemIds: touched, user, budgetMs: 25000 }).catch((e) => ({ error: e.message }));
   }

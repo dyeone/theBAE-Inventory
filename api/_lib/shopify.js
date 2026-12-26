@@ -40,6 +40,7 @@ import crypto from 'crypto';
 import { supabase, newId } from './supabase.js';
 import { fetchAllById } from './fetchAll.js';
 import { parseLineTitle, pickPlant } from './shopifyMatch.js';
+import { LABELS, brandOf, speciesOf } from './websiteTab.js';
 
 const API_VERSION = process.env.SHOPIFY_API_VERSION || '2026-10';
 const FOR_SALE = ['available', 'listed', 'acclimated'];
@@ -373,6 +374,84 @@ export function missingChannels(sh, channels, state) {
   return (channels || []).filter((c) => !on.has(c.id));
 }
 
+// ─── species + brand (BAE) ──────────────────────────────────────────────────
+//
+// Every listing says which species and brand it is (operator, 2026-12-25;
+// websiteTab.js works them out), two ways:
+//   the store's own Species and Brand product fields (metafields), found by
+//   name, so whatever namespace and key they were made with is fine;
+//   and tags, which is what thebae.live's pages pick plants by ("Anthurium" +
+//   "Florain"). Tags put on by hand stay, except another species or brand.
+// The fields are looked up again every 10 minutes: one added (or given a new
+// choice) in Shopify is filled in on every listing at the next sync.
+const FIELDS_EVERY_MS = 10 * 60 * 1000;
+const TEXT_FIELD = /^(list\.)?(single_line|multi_line)_text_field$/;
+const plainWord = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+// The store's Species and Brand among its product fields: { species?, brand? }.
+export function labelFieldsOf(nodes) {
+  const found = {};
+  for (const which of ['species', 'brand']) {
+    const names = [which, `plant${which}`, `product${which}`];
+    // A text field we can fill beats one we can't; the store's own beats
+    // Shopify's standard ones. Another app's private fields don't count.
+    const rank = (d) => (TEXT_FIELD.test(d.type?.name) ? 0 : 2) + (/^shopify/.test(d.namespace) ? 1 : 0);
+    const def = (nodes || [])
+      .filter((d) => d?.key && !/^app--/.test(d.namespace) && (names.includes(plainWord(d.name)) || names.includes(plainWord(d.key))))
+      .sort((a, b) => rank(a) - rank(b))[0];
+    if (!def) continue;
+    let choices = null;
+    try { choices = JSON.parse((def.validations || []).find((v) => v.name === 'choices')?.value ?? 'null'); } catch { /* none we can read */ }
+    found[which] = { name: def.name, namespace: def.namespace, key: def.key, type: def.type?.name || '', choices: Array.isArray(choices) ? choices : null };
+  }
+  return found;
+}
+async function labelFields(cfg, state) {
+  if (state.labelFields && Date.now() - Date.parse(state.labelFieldsAt || 0) < FIELDS_EVERY_MS) return state.labelFields;
+  const d = await gql(cfg, `query Fields {
+    metafieldDefinitions(ownerType: PRODUCT, first: 250) { nodes { name namespace key type { name } validations { name value } } }
+  }`);
+  state.labelFields = labelFieldsOf(d?.metafieldDefinitions?.nodes);
+  state.labelFieldsAt = new Date().toISOString();
+  return state.labelFields;
+}
+
+// What a plant's listing should carry: { tags, fields, key, notes }. key = all
+// of it in one string (kept on the plant, to see when it changed); notes = why
+// a field can't be filled.
+export function labelsFor(item, sellerById, fields) {
+  const values = { species: speciesOf(item), brand: brandOf(item, sellerById) };
+  const out = { tags: Object.values(values).filter(Boolean), fields: [], notes: [] };
+  for (const [which, value] of Object.entries(values)) {
+    const def = fields?.[which];
+    if (!def || !value) continue;
+    if (!TEXT_FIELD.test(def.type)) { out.notes.push(`Shopify's ${def.name} field isn't a text field, so it can't be filled in from here`); continue; }
+    // A field with a list of choices takes only those, as they're spelled there.
+    const v = def.choices ? def.choices.find((c) => plainWord(c) === plainWord(value)) : value;
+    if (!v) { out.notes.push(`Shopify's ${def.name} field has no choice "${value}" — add it in Shopify`); continue; }
+    out.fields.push({ namespace: def.namespace, key: def.key, type: def.type, value: def.type.startsWith('list.') ? JSON.stringify([v]) : v });
+  }
+  out.key = JSON.stringify([out.tags, out.fields.map((f) => [f.namespace, f.key, f.value])]);
+  return out;
+}
+const labelsBehind = (sh, labels) => sh.labels?.key !== labels.key;
+
+async function applyLabels(cfg, sh, labels) {
+  const now = new Set(labels.tags.map((t) => t.toLowerCase()));
+  const drop = [...new Set([...LABELS, ...(sh.labels?.tags || [])])].filter((t) => !now.has(t.toLowerCase()));
+  const d = await gql(cfg, `mutation Labels($id: ID!, $drop: [String!]!, $tags: [String!]!, $fields: [MetafieldsSetInput!]!, $hasFields: Boolean!) {
+    tagsRemove(id: $id, tags: $drop) { userErrors { field message } }
+    tagsAdd(id: $id, tags: $tags) { userErrors { field message } }
+    metafieldsSet(metafields: $fields) @include(if: $hasFields) { userErrors { field message } }
+  }`, {
+    id: sh.productId, drop, tags: labels.tags, hasFields: labels.fields.length > 0,
+    fields: labels.fields.map((f) => ({ ownerId: sh.productId, ...f })),
+  });
+  const ue = userErrorText([...(d?.tagsRemove?.userErrors || []), ...(d?.tagsAdd?.userErrors || []), ...(d?.metafieldsSet?.userErrors || [])]);
+  if (ue) throw fail(502, `Shopify species and brand: ${ue}`);
+  sh.labels = { tags: labels.tags, key: labels.key };
+}
+
 // Up to 10 photos + 5 videos per plant; room to spare for strays.
 const MEDIA_FIELDS = 'media(first: 50) { nodes { id mediaContentType } }';
 const isVideoMedia = (n) => n.mediaContentType === 'VIDEO' || n.mediaContentType === 'EXTERNAL_VIDEO';
@@ -689,6 +768,24 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
     // some channel", and applyActive asks again (failing per plant).
     const channels = stockOnly ? null : await salesChannels(cfg, state).catch(() => null);
 
+    // Species and brand: BAE's listings, whenever listings are synced (the
+    // scheduled stock pass leaves them alone). Without the sellers a brand
+    // could come out wrong, so then they wait for the next sync; without the
+    // store's fields the tags still go.
+    const labelNotes = new Set();
+    let labelsOf = null;
+    if (brandId === 'bae' && !stockOnly) {
+      const { data: sellers, error } = await supabase.from('sellers').select('id, name').eq('brandId', brandId);
+      if (!error) {
+        const sellerById = new Map((sellers || []).map((s) => [s.id, s]));
+        const fields = await labelFields(cfg, state).catch((e) => {
+          labelNotes.add(`Couldn't look up the Species and Brand fields — ${e.message}`);
+          return state.labelFields || {};
+        });
+        labelsOf = (item) => labelsFor(item, sellerById, fields);
+      }
+    }
+
     const RANK = { gone: 0, paused: 1, 'sold-out': 2, active: 3 };
     const rank = ({ want, sh }) => want === 'sold-out' && sh.status === 'ACTIVE' && sh.qty === 0
       && /^plant is (sold|shipped|delivered)$/.test(sh.reason || '') ? 4 : RANK[want];
@@ -701,11 +798,14 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
       if (retiring.has(sh.productId)) { want = 'gone'; reason = 'listing is being retired'; }
       if (stockOnly && want === 'active') continue;
       const listed = !!sh.productId;
+      const labels = labelsOf && want === 'active' ? labelsOf(item) : null;
+      labels?.notes.forEach((n) => labelNotes.add(n));
       let needs;
       if (want === 'active') needs = !listed || sh.status !== 'ACTIVE' || sh.fp !== fingerprint(item) || sh.qty !== 1
         || (channels ? missingChannels(sh, channels, state).length > 0 : !publishedTo(sh, state).length)
         || mediaBehind(item, sh)
-        || sh.price !== priceOf(item) || sh.sku !== item.sku;
+        || sh.price !== priceOf(item) || sh.sku !== item.sku
+        || (!!labels && labelsBehind(sh, labels));
       else if (want === 'sold-out') needs = true; // also correct external cancellation restocks
       else if (want === 'paused') needs = listed && sh.status !== 'DRAFT' && sh.status !== 'ARCHIVED';
       else needs = listed && sh.status !== 'ARCHIVED';
@@ -811,6 +911,22 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
         sh.errorAt = new Date().toISOString();
         errors.push({ id: item.id, sku: item.sku, error: sh.error });
       }
+      // Last, and on its own: a listing that's up (or shows as sold out) stays
+      // as it is if its species and brand don't take — they're tried again.
+      if (labelsOf && sh.productId && sh.status === 'ACTIVE' && !sh.error && (want === 'active' || want === 'sold-out')) {
+        const labels = labelsOf(item);
+        labels.notes.forEach((n) => labelNotes.add(n));
+        if (labelsBehind(sh, labels)) {
+          try { await applyLabels(cfg, sh, labels); } catch (e) {
+            if (e.global) streak += 1;
+            const msg = String(e.message || e).slice(0, 300);
+            if (want === 'active') {
+              sh.error = msg; sh.errorAt = new Date().toISOString();
+              errors.push({ id: item.id, sku: item.sku, error: msg });
+            } else labelNotes.add(msg);
+          }
+        }
+      }
       if (await writeItemShopify(brandId, item.id, sh)) changedIds.push(item.id);
       else if (createdHere || sh.productId) await queueShopifyRetire(brandId, sh, user).catch(() => {});
     }
@@ -822,8 +938,11 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
       publicationId: state.publicationId || null,
       channels: state.channels || null,
       channelsAt: state.channelsAt || null,
+      labelFields: state.labelFields || null,
+      labelFieldsAt: state.labelFieldsAt || null,
       lastListingSyncAt: new Date().toISOString(),
-      lastError: errors.length ? `${errors.length} listing${errors.length === 1 ? '' : 's'} failed — see the plants marked in red` : null,
+      lastError: errors.length ? `${errors.length} listing${errors.length === 1 ? '' : 's'} failed — see the plants marked in red`
+        : [...labelNotes].join(' · ').slice(0, 400) || null,
     }, user);
   } finally {
     await releaseLock(brandId, owner);

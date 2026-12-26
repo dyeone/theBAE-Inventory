@@ -1,6 +1,6 @@
-// The Website list's own tabs in the For Sale tab (BAE only). They sort the
-// list in this app; a plant's listing on the store is the same whichever tab
-// it's in. Two rows (2026-12-25, operator: "should be anthurium, begonia,
+// The Website list's own tabs in the For Sale tab (BAE only). A plant's
+// listing on the store carries them as its Species and Brand (speciesOf,
+// brandOf). Two rows (2026-12-25, operator: "should be anthurium, begonia,
 // philodendron, monstera, under anthurium there will be equator, florain,
 // sunnyspot and others", then "also alocasia"):
 //
@@ -27,10 +27,10 @@ export const PLANT_TABS = [
 ];
 // ids: keep in step with ANTHURIUM_TABS in api/_lib/websiteTab.js.
 export const ANTHURIUM_TABS = [
-  { id: 'equator', label: 'Equator', from: /\bequator/i },
-  { id: 'florain', label: 'Florain', from: /\bflor(ai|ia)n\b/i },   // its orders are spelled both ways
-  { id: 'sunnyspot', label: 'Sunny Spot', from: /\bsunny\s*spot\b/i },
-  { id: 'other', label: 'Others' },
+  { id: 'equator', label: 'Equator', brand: 'Equator', from: /\bequator/i },
+  { id: 'florain', label: 'Florain', brand: 'Florain', from: /\bflor(ai|ia)n\b/i },   // its orders are spelled both ways
+  { id: 'sunnyspot', label: 'Sunny Spot', brand: 'Sunnyspot', from: /\bsunny\s*spot\b/i },   // brand: as thebae.live spells it
+  { id: 'other', label: 'Others', brand: 'theBAE' },
 ];
 const pick = (tabs, id) => tabs.find((t) => t.id === id) || null;
 
@@ -40,12 +40,21 @@ export function plantTabOf(item) {
 }
 export const isAnthurium = (item) => plantTabOf(item) === 'anthurium';
 
-function anthuriumTabOf(item, sellerById) {
-  const byHand = pick(ANTHURIUM_TABS, details(item).websiteTab);
-  if (byHand) return byHand.id;
+function groupOf(item, sellerById) {
+  const byHand = isAnthurium(item) ? pick(ANTHURIUM_TABS, details(item).websiteTab) : null;
+  if (byHand) return byHand;
   const from = [item?.source, sellerById?.get(item?.sellerId)?.name].map((s) => String(s || ''));
-  return ANTHURIUM_TABS.find((t) => t.from && from.some((s) => t.from.test(s)))?.id || 'other';
+  return ANTHURIUM_TABS.find((t) => t.from && from.some((s) => t.from.test(s))) || pick(ANTHURIUM_TABS, 'other');
 }
+const anthuriumTabOf = (item, sellerById) => groupOf(item, sellerById).id;
+
+// The Species and Brand its listing on the store carries. The server works
+// them out the same way when it sends them (api/_lib/websiteTab.js).
+export function speciesOf(item) {
+  const type = plantTabOf(item);
+  return type === 'rest' ? String(item?.variety || '').trim() : pick(PLANT_TABS, type).label;
+}
+export const brandOf = (item, sellerById) => groupOf(item, sellerById).brand;
 
 // A tab: { plant, sub, label }. sub is null for a type without tabs under it,
 // and for Anthurium's own All. null = no such tab (the whole list).

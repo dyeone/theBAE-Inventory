@@ -20,12 +20,13 @@ const TONE_TEXT = { ok: 'text-green-700', wait: 'text-gray-600', warn: 'text-amb
 // webTab: the Website list's tab it's in (websiteTabs.js); null = not on the
 // website, or a brand without them. The type of plant decides it; under
 // Anthurium an admin can pick.
+// labels: { species, brand } its listing on the store carries; null with webTab.
 // notesOn: migration 0055 is in (staffNote exists).
 // review: the CEO's version (2026-12-18) — confirm the name, the price and the
 // sale event, then on to the next plant: { by, left, hasNext, onNext }. null =
 // the admin's version.
 export function PlantSheet({
-  item, sales, openSaleIds, pausedSaleIds, shopifyConnected, canWebsite, webTab = null, notesOn, showToast, uploads,
+  item, sales, openSaleIds, pausedSaleIds, shopifyConnected, canWebsite, webTab = null, labels = null, notesOn, showToast, uploads,
   review, onClose, onMerged, onSyncShopify, onPrintLabel, onSetPool, onEventAssign, onEventUnassign,
 }) {
   const [name, setName] = useState(listingName(item));
@@ -202,6 +203,16 @@ export function PlantSheet({
   const websiteBlock = (
     <div>
       <div className="text-xs font-semibold text-gray-600 mb-1">Website{canWebsite && webTab ? <> tab <span className="font-normal text-gray-500">· {webTab.label}</span></> : ''}</div>
+      {labels && (
+        <dl className="mb-2 grid grid-cols-2 gap-1.5">
+          {[['Species', labels.species], ['Brand', labels.brand]].map(([k, v]) => (
+            <div key={k} className="min-w-0 px-3 py-1.5 rounded-lg bg-gray-50 border border-gray-200">
+              <dt className="text-[11px] text-gray-500">{k}</dt>
+              <dd className="text-sm font-semibold text-gray-900 truncate">{v || '—'}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {!canWebsite ? (
         <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
           {web ? `On the website${webTab ? `, in ${webTab.label}` : ''}.` : 'Not on the website.'} <span className="text-gray-500">Only an admin can {web ? 'take it off' : 'push it there'}.</span>

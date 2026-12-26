@@ -2,7 +2,7 @@ import { Check, Loader2, Shuffle } from 'lucide-react';
 import { ANTHURIUM_TABS } from './websiteTabs.js';
 
 // Pick which Anthurium tab of the Website list anthuriums go in
-// (websiteTabs.js). value: the tab they're in now (undefined = several plants
+// (websiteTabs.js) — their brand on the store too. value: the tab they're in now (undefined = several plants
 // in different ones). auto: the "sort them for me" choice's line ("Florain 6 ·
 // Others 44") — onPick(null); left out when they're on the list already.
 // busy: the tab being saved ('auto' for that one).
@@ -32,7 +32,11 @@ export function WebsiteTabChoices({ value, auto, busy, disabled, onPick }) {
         </>
       ), 'w-full')}
       <div className="grid grid-cols-2 gap-1.5">
-        {ANTHURIUM_TABS.map((t) => choice(t.id, t.id, <span className="flex-1 min-w-0 truncate text-sm font-semibold text-gray-900">{t.label}</span>))}
+        {ANTHURIUM_TABS.map((t) => choice(t.id, t.id, (
+          <span className="flex-1 min-w-0 truncate text-sm font-semibold text-gray-900">
+            {t.label}{t.id === 'other' && <span className="font-normal text-gray-500"> · {t.brand}</span>}
+          </span>
+        )))}
       </div>
     </div>
   );

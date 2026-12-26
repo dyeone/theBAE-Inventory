@@ -14,8 +14,9 @@ const TONE = {
 // PlantSheet, or (selecting) ticks it.
 // event: the upcoming sale event it's in (or null), shown as a chip in that
 // event kind's colour. Its team note (staffNote) shows as one line.
+// labels: { species, brand } its listing on the store carries, or null.
 // confirmed: the CEO confirmed its name, price and event (confirm.js).
-export function PlantCard({ item, event, pausedSaleIds, shopifyConnected, selecting, selected, uploading, confirmed, onClick }) {
+export function PlantCard({ item, event, pausedSaleIds, shopifyConnected, selecting, selected, uploading, confirmed, labels, onClick }) {
   const missing = readiness(item);
   const shots = photosOf(item);
   const photoCount = shots.length;
@@ -74,6 +75,11 @@ export function PlantCard({ item, event, pausedSaleIds, shopifyConnected, select
           <span className="text-sm font-semibold text-gray-900">{money(item.listingPrice)}</span>
           <span className="text-[10px] font-mono text-gray-400 truncate">{item.sku}</span>
         </div>
+        {labels && (
+          <div className="text-[11px] text-gray-600 truncate" title={`Species: ${labels.species || 'not set'} · Brand: ${labels.brand}`}>
+            {[labels.species, labels.brand].filter(Boolean).join(' · ')}
+          </div>
+        )}
         {event && (
           <div className={`self-start max-w-full inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-medium ${evSt.chip}`} title={evSt.label}>
             <CalendarDays className="w-3 h-3 shrink-0" /> <span className="truncate">{event.name}</span>
