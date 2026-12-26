@@ -4,13 +4,17 @@ import { Modal } from '../ui/Modal.jsx';
 import { CameraScanner } from '../packing/CameraScanner.jsx';
 import { isForSale, money } from './pools.js';
 import { findBySaleCode } from './saleCode.js';
+import { websiteTab } from './websiteTabs.js';
 
 // Step 1 of adding plants: scan their tags (camera or the bench scanner) or
 // search by SKU / name, collect a list, add them to the pool in one go —
 // each gets its short code on the way in. Step 2 (MediaWalkthrough, opened by
 // the tab) goes through them one by one for photos, video and price.
 // target: the list they join — 'palmstreet', or 'website' (an admin adding
-// on the Website tab: they go straight onto the website).
+// on the Website tab: they go straight onto the website). webTab: the tab of
+// that list they go in ({ id, label } — websiteTabs.js); a plant that's on the
+// website in another tab moves here when it's scanned. null = no tab open, and
+// tabOf(item) says which one a plant is in (null for a brand without them).
 // The camera keeps going: after each tag it reopens for the next one (the
 // scanner itself is one-shot — see CameraScanner) with the last result in a
 // strip on top, until the person taps its X. startScanning (the tab's
@@ -18,8 +22,9 @@ import { findBySaleCode } from './saleCode.js';
 // desktop the box is focused for the bench scanner instead.
 const isTouch = () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
 const REOPEN_MS = 450;
-export function AddPlantsSheet({ items, target = 'palmstreet', startScanning = false, onAdd, onClose, showToast }) {
+export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, tabOf = null, startScanning = false, onAdd, onClose, showToast }) {
   const toWeb = target === 'website';
+  const place = webTab?.label || (toWeb ? 'the website' : 'Palmstreet');
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState([]);       // ids, newest first
   const [camera, setCamera] = useState(() => startScanning && isTouch());
@@ -39,12 +44,17 @@ export function AddPlantsSheet({ items, target = 'palmstreet', startScanning = f
     if (!isTouch()) inputRef.current?.focus();
   }, [camera]);
 
+  // The other Website tab a plant would move here from ('' = it isn't).
+  const movesFrom = (i) => (webTab && i.salePool === 'shopify' && tabOf(i) !== webTab.id ? websiteTab(tabOf(i)).label : '');
+
   // Why a plant can't be picked, or '' when it can.
   const blocker = (i) => {
     if (!isForSale(i)) return i.shipmentBoxId ? 'is in a shipping box' : `is ${i.status}`;
     if (i.salePool) {
       const onWeb = i.salePool === 'shopify';
-      if (onWeb === toWeb) return toWeb ? 'is already on the website' : 'is already on the Palmstreet list';
+      if (movesFrom(i)) return '';
+      if (onWeb && webTab) return `is already in ${webTab.label}`;
+      if (onWeb === toWeb) return toWeb ? `is already on the website${tabOf ? ` (${websiteTab(tabOf(i)).label})` : ''}` : 'is already on the Palmstreet list';
       return onWeb ? 'is on the Website list — move it from there' : 'is on the Palmstreet list — move it from there';
     }
     return '';
@@ -57,7 +67,8 @@ export function AddPlantsSheet({ items, target = 'palmstreet', startScanning = f
     const n = picked.length + (picked.includes(i.id) ? 0 : 1);
     if (picked.includes(i.id)) return { tone: 'info', text: `${i.sku} is already picked · ${n} picked` };
     setPicked((p) => (p.includes(i.id) ? p : [i.id, ...p]));
-    return { tone: 'ok', text: `✓ ${i.sku}${i.name ? ` ${i.name}` : ''} · ${n} picked` };
+    const from = movesFrom(i);
+    return { tone: 'ok', text: `✓ ${i.sku}${i.name ? ` ${i.name}` : ''}${from ? ` · moves here from ${from}` : ''} · ${n} picked` };
   };
 
   const matches = useMemo(() => {
@@ -113,9 +124,11 @@ export function AddPlantsSheet({ items, target = 'palmstreet', startScanning = f
   };
 
   const pickedItems = picked.map((id) => byId.get(id)).filter(Boolean);
+  // Nothing but moves from other Website tabs: no codes, tags or photos to do.
+  const onlyMoves = pickedItems.length > 0 && pickedItems.every((i) => !!movesFrom(i));
 
   return (
-    <Modal title={toWeb ? 'Add plants to the website' : 'Add plants to Palmstreet'} onClose={onClose} size="lg">
+    <Modal title={`Add plants to ${place}${webTab ? ' (website)' : ''}`} onClose={onClose} size="lg">
       <div className="space-y-3">
         <div className="flex gap-2">
           <div className="relative flex-1">
@@ -160,7 +173,7 @@ export function AddPlantsSheet({ items, target = 'palmstreet', startScanning = f
                   <div className="min-w-0 flex-1">
                     <div className="text-sm text-gray-900 truncate">{i.name}</div>
                     <div className="text-[11px] text-gray-500 truncate">
-                      <span className="font-mono">{i.sku}</span>{why ? ` · ${why.replace(/^is /, '')}` : ` · ${money(i.listingPrice)}`}
+                      <span className="font-mono">{i.sku}</span>{why ? ` · ${why.replace(/^is /, '')}` : ` · ${money(i.listingPrice)}`}{movesFrom(i) ? ` · in ${movesFrom(i)} now` : ''}
                     </div>
                   </div>
                 </button>
@@ -188,24 +201,30 @@ export function AddPlantsSheet({ items, target = 'palmstreet', startScanning = f
         </div>
 
         <button
-          type="button" onClick={() => add(true)} disabled={!!busy || !pickedItems.length}
+          type="button" onClick={() => add(!onlyMoves)} disabled={!!busy || !pickedItems.length}
           className="w-full py-3 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white font-semibold disabled:opacity-40 flex items-center justify-center gap-2"
         >
-          {busy === 'media' && <Loader2 className="w-4 h-4 animate-spin" />}
-          Add {pickedItems.length || ''} to {toWeb ? 'the website' : 'Palmstreet'} · next: photos &amp; video
+          {(busy === 'media' || (busy && onlyMoves)) && <Loader2 className="w-4 h-4 animate-spin" />}
+          {onlyMoves ? `Move ${pickedItems.length} to ${place}` : <>Add {pickedItems.length || ''} to {place} · next: photos &amp; video</>}
           <ChevronRight className="w-4 h-4" />
         </button>
-        <button
-          type="button" onClick={() => add(false)} disabled={!!busy || !pickedItems.length}
-          className="w-full text-xs text-gray-500 underline disabled:opacity-40 disabled:no-underline flex items-center justify-center gap-1.5"
-        >
-          {busy === 'plain' && <Loader2 className="w-3 h-3 animate-spin" />}
-          Just add them — photos later
-        </button>
-        <p className="text-[11px] text-gray-500 text-center">
-          Each plant gets a short code (like A12) for its tag. Next you'll go through them one by one: photos, video and a price each.
-          {toWeb ? ' They list on the website once each has a photo and a price.' : ''}
-        </p>
+        {onlyMoves ? (
+          <p className="text-[11px] text-gray-500 text-center">They stay on the website and keep their codes.</p>
+        ) : (
+          <>
+            <button
+              type="button" onClick={() => add(false)} disabled={!!busy || !pickedItems.length}
+              className="w-full text-xs text-gray-500 underline disabled:opacity-40 disabled:no-underline flex items-center justify-center gap-1.5"
+            >
+              {busy === 'plain' && <Loader2 className="w-3 h-3 animate-spin" />}
+              Just add them — photos later
+            </button>
+            <p className="text-[11px] text-gray-500 text-center">
+              Each plant gets a short code (like A12) for its tag. Next you'll go through them one by one: photos, video and a price each.
+              {toWeb ? ' They list on the website once each has a photo and a price.' : ''}
+            </p>
+          </>
+        )}
       </div>
       {camera && (
         <CameraScanner

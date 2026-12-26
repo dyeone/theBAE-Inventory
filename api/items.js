@@ -8,6 +8,7 @@ import { isOpenLine, isLinkablePlant, linkPatches } from './_lib/linkLine.js';
 import { ACCLIMATE_FROM, acclimateScan } from './_lib/acclimate.js';
 import { poolStatus, poolSet, poolRenumber, poolSync, eventAssign, eventUnassign, mediaCleanup, followShopify } from './_lib/pool.js';
 import { retireShopifyListing } from './_lib/shopify.js';
+import { keepWebsiteTabs } from './_lib/websiteTab.js';
 
 // Fields the client must never be able to set directly. The server owns these.
 // brandId is server-owned too: the active brand is forced from the request, so
@@ -847,6 +848,8 @@ export default wrap(async (req, res) => {
       // — don't trip the NOT NULL constraints on sku/type during the
       // INSERT phase of an upsert.
       if (updates.length > 0) {
+        // The Website list's tab isn't this save's to change (websiteTab.js).
+        await keepWebsiteTabs(brandId, updates);
         for (const item of updates) {
           const { id, ...patch } = item;
           // imageUrl is kept in step with the plant's photos by the server
