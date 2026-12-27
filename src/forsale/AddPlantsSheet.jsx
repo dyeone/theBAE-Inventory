@@ -2,15 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, Search, X, Loader2, ChevronRight } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
 import { CameraScanner } from '../packing/CameraScanner.jsx';
-import { isForSale, money } from './pools.js';
+import { isForSale, listOf, money } from './pools.js';
 import { findBySaleCode } from './saleCode.js';
 
 // Step 1 of adding plants: scan their tags (camera or the bench scanner) or
 // search by SKU / name, collect a list, add them to the pool in one go —
 // each gets its short code on the way in. Step 2 (MediaWalkthrough, opened by
 // the tab) goes through them one by one for photos, video and price.
-// target: the list they join — 'palmstreet', or 'website' (an admin adding
-// on the Website tab: they go straight onto the website). webTab: the tab of
+// target: the list they join (one of lists — pools.js listsFor). On a website
+// list webTab: the tab of
 // that list that's open (websiteTabs.js), null = none; tabOf(item): the one a
 // plant is in, or would go in (null for a brand without them). With one of
 // the Anthurium tabs open, anthuriums go in it — ones on the website in
@@ -23,9 +23,9 @@ import { findBySaleCode } from './saleCode.js';
 // desktop the box is focused for the bench scanner instead.
 const isTouch = () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
 const REOPEN_MS = 450;
-export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, tabOf = null, startScanning = false, onAdd, onClose, showToast }) {
-  const toWeb = target === 'website';
-  const place = webTab?.label || (toWeb ? 'the website' : 'Palmstreet');
+export function AddPlantsSheet({ items, target, lists, webTab = null, tabOf = null, startScanning = false, onAdd, onClose, showToast }) {
+  const toWeb = target.site;
+  const place = webTab?.label || target.label;
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState([]);       // ids, newest first
   const [camera, setCamera] = useState(() => startScanning && isTouch());
@@ -47,7 +47,7 @@ export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, ta
 
   // The other Anthurium tab a plant would move here from ('' = it isn't).
   const movesFrom = (i) => {
-    if (!webTab?.sub || i.salePool !== 'shopify') return '';
+    if (!webTab?.sub || i.salePool !== target.pool) return '';
     const at = tabOf(i);
     return at.plant === webTab.plant && at.sub !== webTab.sub ? at.label : '';
   };
@@ -58,10 +58,9 @@ export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, ta
   const blocker = (i) => {
     if (!isForSale(i)) return i.shipmentBoxId ? 'is in a shipping box' : `is ${i.status}`;
     if (i.salePool) {
-      const onWeb = i.salePool === 'shopify';
       if (movesFrom(i)) return '';
-      if (onWeb === toWeb) return toWeb ? `is already on the website${tabOf ? ` (${tabOf(i).label})` : ''}` : 'is already on the Palmstreet list';
-      return onWeb ? 'is on the Website list — move it from there' : 'is on the Palmstreet list — move it from there';
+      if (i.salePool === target.pool) return `is already on the ${target.label} list${toWeb && tabOf ? ` (${tabOf(i).label})` : ''}`;
+      return `is on the ${listOf(i, lists)?.label || 'other'} list — move it from there`;
     }
     return '';
   };
@@ -131,13 +130,13 @@ export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, ta
   };
 
   const pickedItems = picked.map((id) => byId.get(id)).filter(Boolean);
-  // Nothing but moves from other Website tabs: no codes, tags or photos to do.
+  // Nothing but moves from this list's other tabs: no codes, tags or photos to do.
   const onlyMoves = pickedItems.length > 0 && pickedItems.every((i) => !!movesFrom(i));
   // Other types of plant among them, by the tab they go in: Map label → count.
   const elsewhere = pickedItems.map(goesTo).filter(Boolean).reduce((m, to) => m.set(to, (m.get(to) || 0) + 1), new Map());
 
   return (
-    <Modal title={`Add plants to ${place}${webTab ? ' (website)' : ''}`} onClose={onClose} size="lg">
+    <Modal title={`Add plants to ${place}${webTab ? ` (${target.label})` : ''}`} onClose={onClose} size="lg">
       <div className="space-y-3">
         <div className="flex gap-2">
           <div className="relative flex-1">
@@ -220,7 +219,7 @@ export function AddPlantsSheet({ items, target = 'palmstreet', webTab = null, ta
           className="w-full py-3 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white font-semibold disabled:opacity-40 flex items-center justify-center gap-2"
         >
           {(busy === 'media' || (busy && onlyMoves)) && <Loader2 className="w-4 h-4 animate-spin" />}
-          {onlyMoves ? `Move ${pickedItems.length} to ${place}` : <>Add {pickedItems.length || ''} to {elsewhere.size ? 'the website' : place} · next: photos &amp; video</>}
+          {onlyMoves ? `Move ${pickedItems.length} to ${place}` : <>Add {pickedItems.length || ''} to {elsewhere.size ? target.label : place} · next: photos &amp; video</>}
           <ChevronRight className="w-4 h-4" />
         </button>
         {onlyMoves ? (

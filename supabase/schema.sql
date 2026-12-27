@@ -77,13 +77,10 @@ alter table inventory_items add column if not exists "salePool" text;
 alter table inventory_items add column if not exists "poolAddedAt" timestamptz;
 alter table inventory_items add column if not exists "videoUrl" text;
 alter table inventory_items add column if not exists "shopify" jsonb;
-do $$
-begin
-  if not exists (select 1 from pg_constraint where conname = 'inventory_items_sale_pool_check') then
-    alter table inventory_items add constraint inventory_items_sale_pool_check
-      check ("salePool" is null or "salePool" in ('palmstreet', 'shopify'));
-  end if;
-end $$;
+-- 'boygardening' since 0057.
+alter table inventory_items drop constraint if exists inventory_items_sale_pool_check;
+alter table inventory_items add constraint inventory_items_sale_pool_check
+  check ("salePool" is null or "salePool" in ('palmstreet', 'shopify', 'boygardening'));
 create unique index if not exists inventory_items_brand_sale_code
   on inventory_items ("brandId", "saleCode") where "saleCode" is not null;
 create index if not exists inventory_items_brand_sale_pool

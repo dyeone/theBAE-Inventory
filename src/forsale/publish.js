@@ -41,14 +41,14 @@ export async function publishAll(items, { send, onItems, onProgress, wait = (ms)
 }
 
 // What "Make all live" asks before it does anything. items: the ones
-// about to go; waiting: on the list shown but not ready; elsewhere: ready, but
+// about to go; site: the website's name; waiting: on the list shown but not ready; elsewhere: ready, but
 // on another tab or filtered out.
-export function pushAllQuestion(items, { waiting = 0, elsewhere = 0 } = {}) {
+export function pushAllQuestion(items, { site = 'the website', waiting = 0, elsewhere = 0 } = {}) {
   const n = items.length;
   const changed = items.filter(isUp).length;
   const plants = (k) => `${k} plant${k === 1 ? '' : 's'}`;
   return [
-    `Make ${plants(n)} live on the website? Buyers see ${n === 1 ? 'it' : 'them'} right away.`,
+    `Make ${plants(n)} live on ${site}? Buyers see ${n === 1 ? 'it' : 'them'} right away.`,
     [n - changed ? `${n - changed} new` : '', changed ? `${changed} already live, with changes` : ''].filter(Boolean).join(' · '),
     waiting ? `${plants(waiting)} not ready (needs a price or photo, still uploading, or in a sale event) — staying off.` : '',
     elsewhere ? `Only the plants shown now: ${elsewhere} more ${elsewhere === 1 ? 'is' : 'are'} ready on other tabs or filters.` : '',

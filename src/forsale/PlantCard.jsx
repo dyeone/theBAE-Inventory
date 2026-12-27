@@ -1,5 +1,5 @@
 import { Camera, Video, CalendarDays, Images, Loader2, Globe, Check, StickyNote } from 'lucide-react';
-import { money, readiness, shopifyBadge, photosOf, videosOf, onWebsite, eventStyle } from './pools.js';
+import { money, readiness, listBadge, photosOf, videosOf, eventStyle } from './pools.js';
 
 const TONE = {
   ok: 'bg-green-600 text-white',
@@ -10,7 +10,7 @@ const TONE = {
 
 // One plant in the pool grid: its cover photo (and how many it has), code
 // (big — it's how the packer finds the pot), name, price, what's missing,
-// and — once pushed to the website — what its listing is doing. Tap →
+// and — on a website list — what its listing is doing. Tap →
 // PlantSheet, or (selecting) ticks it.
 // event: the upcoming sale event it's in (or null), shown as a chip in that
 // event kind's colour. Its team note (staffNote) shows as one line.
@@ -21,7 +21,7 @@ export function PlantCard({ item, event, pausedSaleIds, shopifyConnected, select
   const shots = photosOf(item);
   const photoCount = shots.length;
   const videoCount = videosOf(item).length;
-  const badge = onWebsite(item) ? shopifyBadge(item, pausedSaleIds, shopifyConnected) : null;
+  const badge = listBadge(item, pausedSaleIds, shopifyConnected);
   const evSt = event ? eventStyle(event) : null;
   return (
     <button

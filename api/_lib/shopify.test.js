@@ -932,3 +932,16 @@ test('publishing takes named plants only', async () => {
   await assert.rejects(reconcileShopify('bae', { publish: true }), { status: 400 });
   await assert.rejects(reconcileShopify('bae', { publish: true, itemIds: [] }), { status: 400 });
 });
+
+test('a plant moved to BoyGardening\'s list leaves theBAE\'s store, by hand or by the next pass, and cannot be published there', async () => {
+  for (const how of [{ stockOnly: false }, { stockOnly: true }, { stockOnly: false, publish: true }]) {
+    const state = labelScenario();
+    await reconcile(state);
+    const item = state.tables.inventory_items[0];
+    assert.equal(item.shopify.status, 'ACTIVE');
+    item.salePool = 'boygardening';
+    state.requests = [];
+    await stockPass(state, how);
+    assert.deepEqual([quiet(state), item.shopify.status], [['St'], 'DRAFT'], JSON.stringify(how));
+  }
+});

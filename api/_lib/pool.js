@@ -1,12 +1,15 @@
 // For Sale tab server actions (routed from api/items.js — the function cap
 // means no new api file). Plants ready for sale join ONE pool (2026-11-19,
 // operator: "only have one pool… select some and push to website"); the
-// salePool value says whether the plant is also on the website:
-//   'palmstreet'  in the pool only (the Palmstreet CSV, sale events)
-//   'shopify'     pushed to the website — synced to the brand's Shopify
-//                 store by api/_lib/shopify.js
-// (the values predate the single pool; the 0052 check constraint keeps
-// them). Joining the pool gives the plant its short code — A1, A2 …, a new
+// salePool value says which list of it the plant is on — always exactly one,
+// so it can't be for sale in two places:
+//   'palmstreet'    the Palmstreet CSV, sale events
+//   'shopify'       the brand's own website — synced to its Shopify store by
+//                   api/_lib/shopify.js
+//   'boygardening'  BoyGardening's website (BAE only, 0057). That shop runs on
+//                   Wix and isn't connected: plants wait on the list, and
+//                   nothing here puts them up there
+// (the first two values predate the single pool). Joining the pool gives the plant its short code — A1, A2 …, a new
 // letter once the pool has been emptied (api/_lib/saleCode.js, below). Sale events on the tab's calendar are ordinary
 // `sales` rows; putting plants into one is the same staging write the Pre
 // Sale tab makes (saleId, un-numbered).
@@ -17,7 +20,11 @@ import { shopifyConfig, shopifyPublicState, reconcileShopify, pullShopifyOrders,
 import { refreshPhotoUrls } from './itemPhotos.js';
 import { ANTHURIUM_TABS, writeWebsiteTab } from './websiteTab.js';
 
-export const POOLS = ['palmstreet', 'shopify'];
+export const POOLS = ['palmstreet', 'shopify', 'boygardening'];
+// The lists that are a website: an admin's call (runsWebsite), with the
+// Anthurium tabs.
+const WEBSITE_POOLS = ['shopify', 'boygardening'];
+const onAnyWebsite = (r) => WEBSITE_POOLS.includes(r?.salePool);
 // A plant can join a pool while it's in stock and in no box.
 export const FOR_SALE_STATUSES = ['available', 'listed', 'acclimated'];
 // Sale events take what the Pre Sale tab takes (src/sales/liveStatus.js):
@@ -81,6 +88,13 @@ async function ensureMigrated(brandId) {
   if (error) throw dbFail(error);
 }
 
+// Is the BoyGardening list in the database yet (0057)?
+async function boyGardeningMigrated() {
+  const { data, error } = await supabase.from('applied_migrations').select('id').eq('id', '0057_boygardening_list').maybeSingle();
+  if (error) throw fail(500, error.message);
+  return !!data;
+}
+
 // GET ?action=pool-status — are the migrations in, and how is Shopify doing.
 // photosMigrated: 0053 (photoUrls) — without it a plant's extra photos are
 // kept but the CSV and Shopify only get the cover. notesMigrated: 0055
@@ -93,6 +107,7 @@ export async function poolStatus(req, res, user, brandId) {
   const { error: nErr } = await supabase.from('inventory_items').select('id, "videoUrls", "staffNote"').eq('brandId', brandId).limit(1);
   return res.status(200).json({
     migrated: !error, photosMigrated: !pErr, notesMigrated: !nErr,
+    boyGardeningMigrated: await boyGardeningMigrated().catch(() => true),   // unknown: don't ask for it
     codes: await codeState(brandId).catch(() => null),
     shopify: await shopifyPublicState(brandId),
   });
@@ -229,27 +244,28 @@ export async function poolRenumber(req, res, user, brandId) {
   return res.status(200).json({ items: items.map(stripCosts(user)) });
 }
 
-// POST { action: 'pool-set', itemIds, pool: 'palmstreet' | 'shopify' | null,
-//        websiteTab? }
-// Put plants into the pool (coding them on the way in), push them to the
-// website ('shopify') or take them off it ('palmstreet'), or take them out
-// of For Sale (null). 'shopify' only puts them on the Website list: nothing
+// POST { action: 'pool-set', itemIds,
+//        pool: 'palmstreet' | 'shopify' | 'boygardening' | null, websiteTab? }
+// Put plants into the pool (coding them on the way in), move them between its
+// lists, or take them out of For Sale (null). 'shopify' only puts them on the Website list: nothing
 // shows on the store until it's confirmed (pool-publish). One taken off comes
 // down right away (best effort — a failure is stored on the plant and retried
-// by the next sync). websiteTab, with 'shopify' only: the Anthurium tab of the
-// Website list they go in (websiteTab.js), their Brand on the store — ones
+// by the next sync). websiteTab, with a website list only: the Anthurium tab
+// of it they go in (websiteTab.js), their Brand on the store — ones
 // already on the website just move to it; without it they sort themselves. The other types of plant in
 // the call aren't touched by it.
 export async function poolSet(req, res, user, brandId) {
   requireForSaleUser(user);
   const ids = idList(req.body?.itemIds);
   const pool = req.body?.pool ?? null;
-  if (pool !== null && !POOLS.includes(pool)) throw fail(400, 'pool must be palmstreet, shopify or null');
+  if (pool !== null && !POOLS.includes(pool)) throw fail(400, `pool must be ${POOLS.join(', ')} or null`);
+  if (pool === 'boygardening' && brandId !== 'bae') throw fail(400, 'Only BAE plants go on the BoyGardening list');
   const websiteTab = req.body?.websiteTab ?? null;
-  if (websiteTab !== null && (pool !== 'shopify' || !ANTHURIUM_TABS.includes(websiteTab))) throw fail(400, `websiteTab must be one of ${ANTHURIUM_TABS.join(', ')}, for plants on the website`);
+  if (websiteTab !== null && (!WEBSITE_POOLS.includes(pool) || !ANTHURIUM_TABS.includes(websiteTab))) throw fail(400, `websiteTab must be one of ${ANTHURIUM_TABS.join(', ')}, for plants on a website list`);
   const webOk = runsWebsite(user);
-  if (pool === 'shopify' && !webOk) throw fail(403, 'Only an admin can push plants to the website');
+  if (WEBSITE_POOLS.includes(pool) && !webOk) throw fail(403, 'Only an admin can push plants to the website');
   await ensureMigrated(brandId);
+  if (pool === 'boygardening' && !(await boyGardeningMigrated())) throw fail(409, 'The BoyGardening list needs migration 0057 (boygardening_list) — run it in the Supabase SQL editor first');
 
   const all = await rowsById(brandId, ids);
   const byId = new Map(all.map((r) => [r.id, r]));
@@ -258,8 +274,8 @@ export async function poolSet(req, res, user, brandId) {
   // Without the website say, a plant on the website stays as it is (taking
   // it off — or out of For Sale — would take it off the website).
   const rows = webOk ? all : all.filter((r) => {
-    if (r.salePool !== 'shopify') return true;
-    skipped.push({ id: r.id, sku: r.sku, reason: 'is on the website — only an admin can take it off' });
+    if (!onAnyWebsite(r)) return true;
+    skipped.push({ id: r.id, sku: r.sku, reason: 'is on a website list — only an admin can take it off' });
     return false;
   });
   const mine = new Set(rows.map((r) => r.id));
@@ -307,7 +323,7 @@ export async function poolSet(req, res, user, brandId) {
             .eq('brandId', brandId).in('id', list.slice(k, k + 200))
             .is('deletedAt', null).is('shipmentBoxId', null).in('status', FOR_SALE_STATUSES);
           q = inPool ? q.not('salePool', 'is', null) : q.is('salePool', null);
-          if (inPool && !webOk) q = q.neq('salePool', 'shopify');
+          if (inPool && !webOk) q = q.eq('salePool', 'palmstreet');
           const { data, error } = await q.select('id');
           if (error) throw dbFail(error);
           changed.push(...(data || []).map((d) => d.id));
@@ -324,7 +340,7 @@ export async function poolSet(req, res, user, brandId) {
       let q = supabase.from('inventory_items')
         .update({ salePool: null, poolAddedAt: null, modifiedAt: now, modifiedBy: user.displayName })
         .eq('brandId', brandId).in('id', out.slice(k, k + 200)).not('salePool', 'is', null);
-      if (!webOk) q = q.neq('salePool', 'shopify');
+      if (!webOk) q = q.eq('salePool', 'palmstreet');
       const { data, error } = await q.select('id');
       if (error) throw dbFail(error);
       changed.push(...(data || []).map((d) => d.id));
@@ -333,7 +349,8 @@ export async function poolSet(req, res, user, brandId) {
     if (!webOk) for (const id of out) if (!got.has(id) && byId.get(id)?.salePool) skipped.push({ id, sku: byId.get(id).sku, reason: 'changed under you — reload' });
   }
 
-  // Shopify follows: one that left the Shopify pool comes down; one that's up
+  // Shopify follows: one that left the Shopify pool (BoyGardening's list
+  // included) comes down; one that's up
   // and moved between the Website list's tabs (its Brand there changes) is
   // marked as having changes to confirm.
   let shopify = null;
@@ -370,7 +387,7 @@ export async function poolPublish(req, res, user, brandId) {
     if (!r) { skipped.push({ id, reason: 'not found' }); continue; }
     const { want, reason } = desiredListing(r, holding);
     const p = seen.get(id);
-    if (r.salePool !== 'shopify') skipped.push({ id, sku: r.sku, reason: 'isn\'t on the Website list' });
+    if (r.salePool !== 'shopify') skipped.push({ id, sku: r.sku, reason: 'isn\'t on the website list' });
     else if (want !== 'active') skipped.push({ id, sku: r.sku, reason: /^(needs|plant is)/.test(reason) ? reason.replace(/^plant /, '') : `is ${reason}` });
     else if (tidy(p.name) !== (tidy(r.listingDetails?.title) || tidy(r.name)) || Number(p.price) !== Number(r.listingPrice)
       || p.photos !== photosOf(r).length || p.videos !== videosOf(r).length) {

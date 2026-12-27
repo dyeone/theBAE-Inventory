@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { shopifyBadge } from './pools.js';
+import { listBadge, listOf, listsFor, shopifyBadge } from './pools.js';
 import { publishAll, pushAllQuestion } from './publish.js';
 
 const up = { productId: 'p', status: 'ACTIVE', qty: 1, price: '40.00', photoUrls: ['a'], publishedTo: ['x'] };
@@ -42,4 +42,18 @@ test('progress counts the plants that are live so far', async () => {
   const send = async (plants) => ({ live: [plants[0].id], remaining: plants.slice(1).map((p) => p.id) });
   await publishAll(['a', 'b', 'c'].map((id) => plant({ id })), { send, onProgress: (n) => seen.push(n) });
   assert.deepEqual(seen, [1, 2, 3]);
+});
+
+test('BAE has two websites, other brands one, and a plant is on exactly one list', () => {
+  assert.deepEqual(listsFor(true).map((l) => l.label), ['Palmstreet', 'theBAE Website', 'BoyGardening Website']);
+  assert.deepEqual(listsFor(false).map((l) => l.label), ['Palmstreet', 'Website']);
+  for (const l of listsFor(true)) assert.equal(listOf({ salePool: l.pool }, listsFor(true)), l);
+  assert.equal(listOf({ salePool: null }, listsFor(true)), null);
+});
+
+test('a BoyGardening plant is never offered to go live, even with a theBAE listing from before', () => {
+  const b = listBadge(plant({ salePool: 'boygardening', shopify: up }), new Set(), true);
+  assert.deepEqual([b.label, !!b.confirm], ['Not live', false]);
+  assert.equal(listBadge(plant({ salePool: 'palmstreet' }), new Set(), true), null);
+  assert.equal(listBadge(plant({ shopify: up }), new Set(), true).label, 'Live');
 });

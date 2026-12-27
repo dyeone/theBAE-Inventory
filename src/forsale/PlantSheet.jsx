@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Printer, Trash2, RefreshCw, Loader2, Globe, Undo2, Check } from 'lucide-react';
+import { Printer, Trash2, RefreshCw, Loader2, Globe, ArrowRight, Check } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
 import { api } from '../api.js';
 import { MediaEditor } from './MediaEditor.jsx';
-import { IN_POOL, ON_WEBSITE, onWebsite, shopifyBadge, money, openEvents, isWebsiteSale, photosOf, videosOf } from './pools.js';
+import { onWebsite, listBadge, listOf, money, openEvents, isWebsiteSale, photosOf, videosOf } from './pools.js';
 import { bulkChanges, draftOf, listingName, readPrice } from './bulkEdit.js';
 import { confirmation, confirmRow } from './confirm.js';
 import { EventChoices } from './EventChoices.jsx';
@@ -15,11 +15,12 @@ const TONE_TEXT = { ok: 'text-green-700', wait: 'text-gray-600', warn: 'text-amb
 
 // One plant's For Sale details: its photos and videos (shoot or pick on the
 // phone — they upload in the background), name, price, the team's note, the
-// website (push it there / take it off — admins only — and what its listing
-// is doing), its sale event, and tag.
-// canWebsite: may push to / take off the website (the CEO can't, 2026-11-20).
-// webTab: the Website list's tab it's in (websiteTabs.js); null = not on the
-// website, or a brand without them. The type of plant decides it; under
+// list it's on (move it to another — on or off a website is admins only — and
+// what its listing is doing), its sale event, and tag.
+// lists: the brand's lists (pools.js listsFor).
+// canWebsite: may put on / take off a website (the CEO can't, 2026-11-20).
+// webTab: the website list's tab it's in (websiteTabs.js); null = not on a
+// website list, or a brand without them. The type of plant decides it; under
 // Anthurium an admin can pick.
 // onPublish([item]): put it on the website as it stands — the admin's
 // confirmation, the only way anything goes up or changes there.
@@ -29,7 +30,7 @@ const TONE_TEXT = { ok: 'text-green-700', wait: 'text-gray-600', warn: 'text-amb
 // sale event, then on to the next plant: { by, left, hasNext, onNext }. null =
 // the admin's version.
 export function PlantSheet({
-  item, sales, openSaleIds, onPublish, pausedSaleIds, shopifyConnected, canWebsite, webTab = null, labels = null, notesOn, showToast, uploads,
+  item, lists, sales, openSaleIds, onPublish, pausedSaleIds, shopifyConnected, canWebsite, webTab = null, labels = null, notesOn, showToast, uploads,
   review, onClose, onMerged, onSyncShopify, onPrintLabel, onSetPool, onEventAssign, onEventUnassign,
 }) {
   const [name, setName] = useState(listingName(item));
@@ -39,18 +40,20 @@ export function PlantSheet({
   const [note, setNote] = useState(item.staffNote || '');
   const [noteBusy, setNoteBusy] = useState(false);
   const savedNote = useRef(item.staffNote || '');
-  const [poolBusy, setPoolBusy] = useState(false);
+  const [poolBusy, setPoolBusy] = useState(null);   // the list it's moving to ('out' = out of For Sale)
   const [liveBusy, setLiveBusy] = useState(false);
   const [tabBusy, setTabBusy] = useState(null);   // the Anthurium tab being saved
   const [eventBusy, setEventBusy] = useState(null);
   const [noEvent, setNoEvent] = useState(false);   // "No event" tapped on a plant that's in none
   const [confirmBusy, setConfirmBusy] = useState(false);
 
-  const web = onWebsite(item);
+  const web = onWebsite(item);          // on the store the sync runs
+  const at = listOf(item, lists);
+  const onSite = !!at?.site;
   const followShopify = () => { if (web) onSyncShopify([item.id]); };
   const events = useMemo(() => openEvents(sales), [sales]);
   const openEvent = item.saleId && openSaleIds.has(item.saleId) ? events.find((s) => s.id === item.saleId) || null : null;
-  const badge = web ? shopifyBadge(item, pausedSaleIds, shopifyConnected) : null;
+  const badge = listBadge(item, pausedSaleIds, shopifyConnected);
   // Statuses a sale event takes (api/_lib/pool.js EVENT_STATUSES).
   const eventable = canGoLive(item.status);
 
@@ -153,12 +156,12 @@ export function PlantSheet({
   const setPool = async (pool) => {
     if (pool === item.salePool) return;
     if (pool === null && !window.confirm(`Take ${item.saleCode || item.sku} out of For Sale?${web ? ' It comes off the website too.' : ''}`)) return;
-    setPoolBusy(true);
+    setPoolBusy(pool ?? 'out');
     try {
       await onSetPool([item.id], pool);
       if (pool === null) onClose();
     } finally {
-      setPoolBusy(false);
+      setPoolBusy(null);
     }
   };
 
@@ -166,7 +169,7 @@ export function PlantSheet({
     if (id === webTab.sub) return;
     setTabBusy(id);
     try {
-      await onSetPool([item.id], ON_WEBSITE, { websiteTab: id });
+      await onSetPool([item.id], item.salePool, { websiteTab: id });
     } finally {
       setTabBusy(null);
     }
@@ -215,7 +218,7 @@ export function PlantSheet({
   );
   const websiteBlock = (
     <div>
-      <div className="text-xs font-semibold text-gray-600 mb-1">Website{canWebsite && webTab ? <> tab <span className="font-normal text-gray-500">· {webTab.label}</span></> : ''}</div>
+      <div className="text-xs font-semibold text-gray-600 mb-1">List <span className="font-normal text-gray-500">·</span> <span className="text-gray-900">{at?.label || 'none'}</span>{canWebsite && webTab && <span className="font-normal text-gray-500"> · {webTab.label}</span>}</div>
       {labels && (
         <dl className="mb-2 grid grid-cols-2 gap-1.5">
           {[['Species', labels.species], ['Brand', labels.brand]].map(([k, v]) => (
@@ -228,14 +231,14 @@ export function PlantSheet({
       )}
       {!canWebsite ? (
         <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
-          {web ? `On the Website list${webTab ? `, in ${webTab.label}` : ''}.` : 'Not on the Website list.'} <span className="text-gray-500">Only an admin can {web ? 'put it live or take it off' : 'put it there'}.</span>
+          {onSite ? `On the ${at.label} list${webTab ? `, in ${webTab.label}` : ''}.` : 'Not on a website list.'} <span className="text-gray-500">Only an admin can {onSite ? 'put it live or take it off' : 'put it on one'}.</span>
         </p>
-      ) : web ? (
+      ) : (
         <div className="space-y-2">
-          {webTab?.sub && <WebsiteTabChoices value={webTab.sub} busy={tabBusy} disabled={poolBusy || liveBusy} onPick={pickTab} />}
+          {webTab?.sub && <WebsiteTabChoices value={webTab.sub} busy={tabBusy} disabled={!!poolBusy || liveBusy} onPick={pickTab} />}
           {badge?.confirm && (
             <button
-              type="button" disabled={liveBusy || poolBusy || !!tabBusy || !!notYet} onClick={goLive}
+              type="button" disabled={liveBusy || !!poolBusy || !!tabBusy || !!notYet} onClick={goLive}
               className="w-full flex items-center justify-center gap-1.5 py-3 rounded-lg bg-emerald-600 active:bg-emerald-700 text-sm font-semibold text-white disabled:opacity-50"
             >
               {liveBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
@@ -243,26 +246,26 @@ export function PlantSheet({
             </button>
           )}
           {badge?.confirm && notYet && <p className="text-xs text-amber-700">{notYet}</p>}
-          <button
-            type="button" disabled={poolBusy || liveBusy || !!tabBusy} onClick={() => setPool(IN_POOL)}
-            className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg border-2 border-gray-200 text-sm font-semibold text-gray-700 active:bg-gray-50 disabled:opacity-50"
-          >
-            {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />} Take off website — move to Palmstreet
-          </button>
+          {at && (
+            <div className="grid sm:grid-cols-2 gap-2">
+              {lists.filter((l) => l !== at).map((l) => (
+                <button
+                  key={l.id} type="button" disabled={!!poolBusy || liveBusy || !!tabBusy} onClick={() => setPool(l.pool)}
+                  className="flex items-center justify-center gap-1.5 py-2.5 rounded-lg border-2 border-gray-200 text-sm font-semibold text-gray-700 active:bg-gray-50 disabled:opacity-50"
+                >
+                  {poolBusy === l.pool ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />} Move to {l.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {web && isUp(item) && <p className="text-xs text-gray-500">Moving it takes it off {at.label} right away.</p>}
         </div>
-      ) : (
-        <button
-          type="button" disabled={poolBusy} onClick={() => setPool(ON_WEBSITE)}
-          className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-emerald-600 active:bg-emerald-700 text-sm font-semibold text-white disabled:opacity-50"
-        >
-          {poolBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />} Move to the Website list
-        </button>
       )}
       {badge && (
         <div className={`mt-2 text-xs ${TONE_TEXT[badge.tone]} flex items-start gap-2`}>
           <span className="font-semibold shrink-0">{badge.label}.</span>
           <span className="flex-1">{badge.detail}</span>
-          {shopifyConnected && (
+          {web && shopifyConnected && (
             <button type="button" onClick={() => onSyncShopify([item.id])} className="shrink-0 inline-flex items-center gap-1 text-gray-600 underline">
               <RefreshCw className="w-3 h-3" /> Check
             </button>
@@ -273,8 +276,8 @@ export function PlantSheet({
   );
   const eventHints = (
     <>
-      {openEvent && isWebsiteSale(openEvent) && !web && (
-        <p className="mt-1.5 text-xs text-indigo-700">In a website sale — {canWebsite ? 'move it to the Website list above and confirm it' : 'an admin needs to put it on the website'} so it's listed there.</p>
+      {openEvent && isWebsiteSale(openEvent) && !onSite && (
+        <p className="mt-1.5 text-xs text-indigo-700">In a website sale — {canWebsite ? 'move it to the website\'s list above and confirm it' : 'an admin needs to put it on the website'} so it's listed there.</p>
       )}
       {openEvent && !isWebsiteSale(openEvent) && web && (
         <p className="mt-1.5 text-xs text-amber-700">Hidden on the website while it's in {openEvent.name}.</p>
@@ -295,9 +298,9 @@ export function PlantSheet({
       >
         <Printer className="w-4 h-4" /> Print tag
       </button>
-      {(canWebsite || !web) && (
+      {(canWebsite || !onSite) && (
         <button
-          type="button" disabled={poolBusy} onClick={() => setPool(null)}
+          type="button" disabled={!!poolBusy} onClick={() => setPool(null)}
           className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-red-200 text-sm font-semibold text-red-700 active:bg-red-50 disabled:opacity-50"
         >
           <Trash2 className="w-4 h-4" /> Remove

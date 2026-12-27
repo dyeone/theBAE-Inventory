@@ -225,7 +225,7 @@ test('confirmed plants are published as the person saw them, and only those', as
   assert.deepEqual(published, ['1']);
   assert.deepEqual(r.live, ['1']);
   assert.deepEqual(r.skipped.map((s) => [s.id, /another screen/.test(s.reason) ? 'changed' : s.reason]), [
-    ['2', 'changed'], ['3', 'changed'], ['4', 'is in an upcoming sale event'], ['5', 'needs a price'], ['6', 'is sold'], ['7', 'isn\'t on the Website list'], ['gone', 'not found'],
+    ['2', 'changed'], ['3', 'changed'], ['4', 'is in an upcoming sale event'], ['5', 'needs a price'], ['6', 'is sold'], ['7', 'isn\'t on the website list'], ['gone', 'not found'],
   ]);
 });
 
@@ -252,4 +252,52 @@ test('the app keeps going until every confirmed plant is up, and stops when stuc
   publishResult = () => ({ publishedIds: [], remainingIds: [], errors: [{ id: '2', error: 'x' }] });
   out = await publishAll(db.inventory_items, opts);
   assert.deepEqual([out.skipped.map((s) => s.id), out.errors.length], [['1', '3'], 1]);
+});
+
+// ─── BoyGardening's list (0057) ──────────────────────────────────────────────
+const with0057 = () => { db.applied_migrations = [{ id: '0057_boygardening_list' }]; };
+
+test('plants move between Palmstreet and both websites, keeping their code, place and tab', async () => {
+  with0057();
+  const move = (pool) => call({ action: 'pool-set', itemIds: ['3', '4'], pool });
+  for (const pool of ['boygardening', 'shopify', 'boygardening', 'palmstreet']) {
+    const r = await move(pool);
+    assert.deepEqual([r.skipped, r.items.map((i) => i.salePool)], [[], [pool, pool]]);
+  }
+  assert.deepEqual([row('3').saleCode, row('4').saleCode, row('4').poolAddedAt], ['C5', 'C6', 'then']);
+  assert.equal(row('4').listingDetails.websiteTab, 'florain');
+  assert.deepEqual(row('3').listingDetails.confirmed, { by: 'Nigel' });
+});
+
+test('moving to BoyGardening has theBAE listing checked (so it comes down) and publishes nothing', async () => {
+  with0057();
+  await call({ action: 'pool-set', itemIds: ['3', '4'], pool: 'boygardening' });
+  assert.deepEqual(synced, ['4']);
+  assert.deepEqual(published, []);
+  const r = await call({ action: 'pool-publish', plants: [{ id: '4' }] });
+  assert.deepEqual([published, r.skipped[0].reason], [[], 'isn\'t on the website list']);
+});
+
+test('new plants join BoyGardening with a code, into the tab that is open', async () => {
+  with0057();
+  const r = await call({ action: 'pool-set', itemIds: ['1'], pool: 'boygardening', websiteTab: 'equator' });
+  assert.deepEqual(r.skipped, []);
+  assert.deepEqual([row('1').salePool, row('1').saleCode, row('1').listingDetails.websiteTab], ['boygardening', 'C8', 'equator']);
+});
+
+test('the CEO cannot put plants on BoyGardening, take them off, or remove them', async () => {
+  with0057();
+  await assert.rejects(call({ action: 'pool-set', itemIds: ['3'], pool: 'boygardening' }, ceo), { status: 403 });
+  row('5').salePool = 'boygardening';
+  for (const pool of ['palmstreet', null]) {
+    const r = await call({ action: 'pool-set', itemIds: ['5'], pool }, ceo);
+    assert.match(r.skipped[0].reason, /only an admin/);
+    assert.equal(row('5').salePool, 'boygardening');
+  }
+});
+
+test('before migration 0057 nothing is touched, and it says what to run', async () => {
+  const before = structuredClone(db.inventory_items);
+  await assert.rejects(call({ action: 'pool-set', itemIds: ['1', '4'], pool: 'boygardening', websiteTab: 'equator' }), { status: 409, message: /0057/ });
+  assert.deepEqual(db.inventory_items, before);
 });
