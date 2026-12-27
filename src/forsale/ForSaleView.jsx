@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, Search, Download, RefreshCw, Printer, Store, CalendarDays, LayoutGrid, AlertTriangle, Loader2, X, HardDrive, Camera, Film,
-  CheckSquare, Globe, Undo2, Pencil, Trash2, ScanLine, CheckCheck, Folder,
+  CheckSquare, Globe, ArrowRight, Pencil, Trash2, ScanLine, CheckCheck, Folder,
 } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
 import { SellerIntakeModal } from '../sales/SellerIntakeModal.jsx';
@@ -22,7 +22,7 @@ import { useFileDrop } from './useFileDrop.js';
 import { namedForOthers } from './videosByName.js';
 import { VideosByNameSheet } from './VideosByNameSheet.jsx';
 import { confirmation } from './confirm.js';
-import { IN_POOL, ON_WEBSITE, isForSale, poolItems, onWebsite, openSaleIdSet, pauseSaleIdSet, openEvents, readiness, photosOf, videosOf, shopifyBadge } from './pools.js';
+import { IN_POOL, ON_WEBSITE, isForSale, poolItems, listsFor, onWebsite, openSaleIdSet, pauseSaleIdSet, openEvents, readiness, photosOf, videosOf, shopifyBadge } from './pools.js';
 import { exportPoolToPalmstreet, exportSelectedToPalmstreet, exportPalmstreetCsv } from '../sales/palmstreetExport.js';
 import { ANTHURIUM_TABS, PLANT_TABS, anthuriumSummary, brandOf, isAnthurium, isInTab, plantTabOf, speciesOf, websiteTab, websiteTabOf, websiteTabSummary } from './websiteTabs.js';
 import { parseSeriesCode, nextSeries, seriesMax, seriesCode, codeRange, sortByCode, compareByCode } from './saleCode.js';
@@ -39,11 +39,10 @@ function useStored(key, fallback, allowed) {
 
 // The tab's lists (2026-12-18, operator: "add another tab within the for
 // sale tab, so one tab for palmstreet one tab for the website only, and
-// both should have the function to bulk edit, remove etc"). A plant in the
-// pool is on exactly one: Website once it's pushed to the website, else
-// Palmstreet (the CSV, sale events). Calendar is the third.
-const TABS = ['palmstreet', 'website', 'calendar'];
-const inTab = (tab) => (tab === 'website' ? onWebsite : (i) => !onWebsite(i));
+// both should have the function to bulk edit, remove etc"), and since
+// 2026-12-27 one for BoyGardening's website. A plant in the pool is on exactly
+// one (pools.js listsFor). Calendar is the last tab.
+const TABS = ['palmstreet', 'website', 'boygardening', 'calendar'];
 const inForSale = (i) => !!i.salePool && isForSale(i);
 const withAll = (tabs) => ['all', ...tabs.map((t) => t.id)];
 
@@ -62,13 +61,15 @@ const FILTERS = {
     { id: 'price', label: 'Needs price' },
   ],
 };
+FILTERS.boygardening = FILTERS.palmstreet;   // nothing is live there to filter by
 
 // The For Sale tab: plants ready to sell, in ONE pool (2026-11-19), each
 // with its short code, several photos and videos, and a note for the team.
-// Two lists of it (2026-12-18): Palmstreet (the CSV, sale events) and
-// Website (listed on the Shopify store). Select plants on either → Edit
-// (price, listing name, note), Sale event, Tags, Remove, or move them to the
-// other list. BAE's Website list has tabs of its own by type of plant, and
+// Its lists: Palmstreet (the CSV, sale events), the brand's website (the
+// Shopify store) and, for BAE, BoyGardening's website (not connected: plants
+// wait there). Select plants on any → Edit (price, listing name, note), Sale
+// event, Tags, Remove, or move them to another list. BAE's website lists have
+// tabs of their own by type of plant, and
 // under Anthurium by where they come from (websiteTabs.js): anthuriums added
 // on one of those go in it. What's on the website is an admin's call (the CEO
 // runs the rest of the tab, 2026-11-20, and confirms each plant's name, price
@@ -79,14 +80,19 @@ const FILTERS = {
 // admin confirms it (2026-12-25): PublishSheet, or the button in PlantSheet.
 export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties, sellers, onSellerAdded, onReloadSellers, showToast, onItemsMerged, onPrintLabels, onSaveSale }) {
   // 'pools' (before the two lists) opens on Palmstreet.
-  const [view, setViewRaw] = useStored('forsale.view', 'palmstreet', TABS);
-  // The Website list's open tab: the type of plant, and the one under Anthurium.
+  const [storedView, setViewRaw] = useStored('forsale.view', 'palmstreet', TABS);
+  const lists = listsFor(isBae);
+  const view = storedView === 'calendar' || lists.some((l) => l.id === storedView) ? storedView : 'palmstreet';
+  const list = lists.find((l) => l.id === view) || lists[0];   // the open list (the calendar counts as Palmstreet)
+  const tab = list.id;
+  const websiteName = lists.find((l) => l.pool === ON_WEBSITE).label;
+  // The website lists' open tab: the type of plant, and the one under Anthurium.
   const [plantView, setPlantView] = useStored('forsale.websiteTab', 'all', withAll(PLANT_TABS));
   const [anthView, setAnthView] = useStored('forsale.anthuriumTab', 'all', withAll(ANTHURIUM_TABS));
   const [selecting, setSelecting] = useState(false);
   const [sel, setSel] = useState(() => new Set());
-  const [moving, setMoving] = useState(null);   // 'push' | 'pull' | 'webtab' | 'event' | 'remove' while a bulk change runs
-  const [tabFor, setTabFor] = useState(null);   // bulk "which Anthurium tab" picker: 'push' (onto the website) | 'webtab' (change it)
+  const [moving, setMoving] = useState(null);   // the list they're moving to | 'webtab' | 'event' | 'remove' while a bulk change runs
+  const [tabFor, setTabFor] = useState(null);   // bulk "which Anthurium tab" picker: the website list they're moving to | 'webtab' (change it)
   const [tabKey, setTabKey] = useState(null);   // the tab being saved there ('auto' = sort them)
   const [eventFor, setEventFor] = useState(false);   // bulk "Sale event" picker open
   const [editing, setEditing] = useState(false);     // bulk Edit open
@@ -127,10 +133,10 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const sellerById = useMemo(() => new Map((sellers || []).map((s) => [s.id, s])), [sellers]);
   const tabOf = useCallback((i) => websiteTabOf(i, sellerById), [sellerById]);
   // The species and brand a website plant's listing carries (BAE).
-  const labelsOf = (i) => (isBae && onWebsite(i) ? { species: speciesOf(i), brand: brandOf(i, sellerById) } : null);
-  // The Website tab that's open, or null: All, another list, or a brand
+  const labelsOf = (i) => (isBae && i.salePool !== IN_POOL ? { species: speciesOf(i), brand: brandOf(i, sellerById) } : null);
+  // The website tab that's open, or null: All, another list, or a brand
   // without them.
-  const webTab = useMemo(() => (isBae && view === 'website' ? websiteTab(plantView, anthView) : null), [isBae, view, plantView, anthView]);
+  const webTab = useMemo(() => (isBae && list.site ? websiteTab(plantView, anthView) : null), [isBae, list, plantView, anthView]);
   const byIdRef = useRef(byId);
   useEffect(() => { byIdRef.current = byId; });
 
@@ -235,25 +241,26 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
         : r.skipped[0] ? `${r.skipped.length} not put live — ${sku(r.skipped[0])} ${r.skipped[0].reason}`
           : r.remaining.length ? `${r.remaining.length} not done yet — Shopify is busy, confirm them again` : '';
       if (bad) showToast(`${n ? `${n} live · ` : ''}${bad}`, 'error');
-      else showToast(`${n} live on the website`);
+      else showToast(`${n} live on ${websiteName}`);
       loadStatus();
       return !bad;
     } catch (e) {
       showToast(e.message || 'Could not put them on the website', 'error');
       return false;
     }
-  }, [onItemsMerged, showToast, loadStatus]);
+  }, [onItemsMerged, showToast, loadStatus, websiteName]);
 
-  // pool: IN_POOL (join the pool, or come off the website), ON_WEBSITE
-  // (push to the website) or null (out of For Sale). websiteTab: the
-  // Anthurium tab of the Website list to put the anthuriums in — ones on the
-  // website already just move there; left out, they sort themselves.
+  // toPool: the list's pool they go on (from another list, or joining), or
+  // null (out of For Sale). websiteTab: the Anthurium tab of a website list to
+  // put the anthuriums in — ones on that list already just move there; left
+  // out, they sort themselves.
   const setPoolFor = useCallback(async (ids, toPool, { websiteTab: toTab } = {}) => {
     // Read before the change lands: plants joining For Sale now (they get
     // codes), and whether any were on the website.
     const joined = ids.filter((id) => !byIdRef.current.get(id)?.salePool);
     const wereOnWeb = ids.some((id) => onWebsite(byIdRef.current.get(id)));
-    const onlyTab = !!toTab && ids.every((id) => onWebsite(byIdRef.current.get(id)));
+    const onlyTab = !!toTab && ids.every((id) => byIdRef.current.get(id)?.salePool === toPool);
+    const to = listsFor(isBae).find((l) => l.pool === toPool);
     try {
       const r = await api.poolSet({ itemIds: ids, pool: toPool, websiteTab: toTab });
       if (r.items?.length) onItemsMerged(r.items);
@@ -264,11 +271,10 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
         showToast(`${n ? `${n} done · ` : ''}${r.skipped.length} skipped — ${first.sku || 'a plant'} ${first.reason}`, 'error');
       } else if (onlyTab) {
         showToast(`${n} moved to ${websiteTab('anthurium', toTab).label}`);
-      } else if (toPool === ON_WEBSITE) {
-        const where = isBae ? websiteTabSummary(r.items, sellerById) : '';
-        showToast(`${n} on the Website list${range ? ` — ${range}` : ''}${where ? ` · ${where}` : ''} — not live until you confirm`);
       } else if (toPool) {
-        showToast(wereOnWeb ? `Took ${n} off the website — moved to Palmstreet` : `${n} added to For Sale${range ? ` — ${range}` : ''}`);
+        const where = isBae && to.site ? websiteTabSummary(r.items, sellerById) : '';
+        const note = toPool === ON_WEBSITE ? 'not live until you confirm' : wereOnWeb ? `off ${websiteName}` : '';
+        showToast(`${n} ${joined.length ? 'added' : 'moved'} to ${to.label}${range ? ` — ${range}` : ''}${where ? ` · ${where}` : ''}${note ? ` — ${note}` : ''}`);
       } else {
         showToast(`Took ${n} out of For Sale`);
       }
@@ -278,26 +284,26 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
       showToast(e.message || 'Could not update the pool', 'error');
       return null;
     }
-  }, [onItemsMerged, showToast, isBae, sellerById]);
+  }, [onItemsMerged, showToast, isBae, sellerById, websiteName]);
 
   // ids come newest first (the picker's order); they're sent in scan order
-  // so the codes count up the way the plants were scanned. On the Website
-  // list (admins) they go straight onto the website, into the tab that's open.
-  const addTo = view === 'website' && canWebsite ? 'website' : 'palmstreet';
-  const addTab = addTo === 'website' ? webTab : null;
+  // so the codes count up the way the plants were scanned. On a website list
+  // (admins) they go straight onto it, into the tab that's open.
+  const addTo = list.site && !canWebsite ? lists[0] : list;
+  const addTab = addTo.site ? webTab : null;
   const addToPool = (ids, opts) => joinPool([...ids].reverse(), addTo, { ...opts, websiteTab: addTab?.sub });
   // Where the New plants window says they go: the open tab, unless a row is
   // another type of plant (that one goes in its own).
-  const newPlantsTo = (varietyNames) => (addTo !== 'website' ? 'Palmstreet'
-    : addTab && varietyNames.every((variety) => plantTabOf({ variety }) === addTab.plant) ? `${addTab.label} on the website` : 'the website');
+  const newPlantsTo = (varietyNames) => (addTab && varietyNames.every((variety) => plantTabOf({ variety }) === addTab.plant)
+    ? `${addTab.label} on ${addTo.label}` : addTo.label);
   // ids in the order their codes should count up.
   const joinPool = async (ids, to, { media = false, websiteTab: toTab } = {}) => {
     // Ones that only move here from another Anthurium tab have their code, tag
     // and photos already.
     const joining = new Set(ids.filter((id) => !byIdRef.current.get(id)?.salePool));
-    const r = await setPoolFor(ids, to === 'website' ? ON_WEBSITE : IN_POOL, { websiteTab: toTab });
+    const r = await setPoolFor(ids, to.pool, { websiteTab: toTab });
     if (!r) return false;
-    setView(to);
+    setView(to.id);
     const got = new Set((r.items || []).map((i) => i.id));
     const added = ids.filter((id) => got.has(id) && joining.has(id));
     if (added.length) { setJustAdded(added); setJustVerb('Added'); }
@@ -368,9 +374,8 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   // 从小到大") — the same order the tags print in. (Newest-first left plants
   // added in one batch in random order: they share one poolAddedAt.)
   const inPool = useMemo(() => poolItems(items).sort(compareByCode), [items]);
-  const tab = view === 'website' ? 'website' : 'palmstreet';
-  const counts = useMemo(() => ({ palmstreet: inPool.filter(inTab('palmstreet')).length, website: inPool.filter(onWebsite).length }), [inPool]);
-  const listItems = useMemo(() => inPool.filter(inTab(tab)), [inPool, tab]);
+  const countOf = (l) => inPool.filter((i) => i.salePool === l.pool).length;
+  const listItems = useMemo(() => inPool.filter((i) => i.salePool === list.pool), [inPool, list]);
   // …and what's in the open Website tab. Everything below works on these.
   const tabItems = useMemo(() => listItems.filter((i) => isInTab(i, webTab, sellerById)), [listItems, webTab, sellerById]);
   // The CEO's check of each plant. Admins see where it stands once the CEO
@@ -408,8 +413,6 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   // Remove). Only plants still on this list count — one sold or moved
   // meanwhile drops out.
   const picked = useMemo(() => tabItems.filter((i) => sel.has(i.id)), [tabItems, sel]);
-  const toPush = picked.filter((i) => !onWebsite(i));
-  const toPull = picked.filter(onWebsite);
   const pickedAnth = picked.filter(isAnthurium);
   // Ready for an admin to confirm for the website: not up, or up with changes.
   // One still uploading waits for its photos.
@@ -419,14 +422,14 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   // Every plant shown that's ready, in one go. Still a person's decision: it
   // only runs from the button, after they say yes.
   const pushAll = async () => {
-    const list = toPublish;
-    if (pushing || !list.length) return;
+    const ready = toPublish;
+    if (pushing || !ready.length) return;
     const waiting = shown.filter((i) => !canConfirm(i) && !(isUp(i) && shopifyBadge(i, pausedSaleIds, shopifyOn).tone === 'ok')).length;
-    if (!window.confirm(pushAllQuestion(list, { waiting, elsewhere: listItems.filter(canConfirm).length - list.length }))) return;
+    if (!window.confirm(pushAllQuestion(ready, { site: list.label, waiting, elsewhere: listItems.filter(canConfirm).length - ready.length }))) return;
     stopSelecting();
-    setPushing({ done: 0, total: list.length });
+    setPushing({ done: 0, total: ready.length });
     try {
-      await publish(list, (done) => setPushing({ done, total: list.length }));
+      await publish(ready, (done) => setPushing({ done, total: ready.length }));
     } finally {
       setPushing(null);
     }
@@ -437,29 +440,31 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const setView = (v) => { if (v !== view) { stopSelecting(); setEventFilter(''); } setViewRaw(v); };
   const openWebTab = (plant, sub) => { if (plant !== plantView || sub !== anthView) stopSelecting(); setPlantView(plant); setAnthView(sub); };
   const allShownPicked = shown.length > 0 && shown.every((i) => sel.has(i.id));
-  const moveWebsite = async (dir) => {
-    const list = dir === 'push' ? toPush : toPull;
-    if (!list.length || moving) return;
-    setMoving(dir);
+  // Bulk move to another list. From one website to the other they keep the
+  // Anthurium tab they're in.
+  const moveTo = async (to) => {
+    if (!picked.length || moving) return;
+    setMoving(to.id);
     try {
-      const r = await setPoolFor(list.map((i) => i.id), dir === 'push' ? ON_WEBSITE : IN_POOL);
+      const r = await setPoolFor(picked.map((i) => i.id), to.pool);
       if (r) stopSelecting();
     } finally {
       setMoving(null);
     }
   };
 
-  // The "which Anthurium tab" picker's choice: put the selected plants on the
-  // website with the anthuriums in it (null = sort them), or move anthuriums
-  // already there.
+  // The "which Anthurium tab" picker's choice: put the selected plants on that
+  // website's list with the anthuriums in it (null = sort them), or move
+  // anthuriums already on this one.
+  const tabTo = lists.find((l) => l.id === tabFor);
   const pickTab = async (id) => {
-    const list = tabFor === 'push' ? toPush : pickedAnth.filter((i) => tabOf(i).sub !== id);
+    const going = tabTo ? picked : pickedAnth.filter((i) => tabOf(i).sub !== id);
     if (moving) return;
-    if (!list.length) { showToast(`Already in ${websiteTab('anthurium', id).label}`); setTabFor(null); return; }
+    if (!going.length) { showToast(`Already in ${websiteTab('anthurium', id).label}`); setTabFor(null); return; }
     setMoving(tabFor);
     setTabKey(id ?? 'auto');
     try {
-      const r = await setPoolFor(list.map((i) => i.id), ON_WEBSITE, { websiteTab: id ?? undefined });
+      const r = await setPoolFor(going.map((i) => i.id), (tabTo || list).pool, { websiteTab: id ?? undefined });
       if (r) stopSelecting();
     } finally {
       setMoving(null);
@@ -469,12 +474,12 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
 
   // Bulk Remove: out of For Sale, back to plain inventory (off the website
   // too — admins only there; the server skips website plants for the CEO).
-  const canRemove = tab !== 'website' || canWebsite;
+  const canRemove = !list.site || canWebsite;
   const bulkRemove = async () => {
     if (!picked.length || moving) return;
     const n = picked.length;
     const web = picked.some(onWebsite);
-    if (!window.confirm(`Take ${n} plant${n === 1 ? '' : 's'} out of For Sale${web ? ' and off the website' : ''}? ${n === 1 ? 'It stays' : 'They stay'} in the inventory.`)) return;
+    if (!window.confirm(`Take ${n} plant${n === 1 ? '' : 's'} out of For Sale${web ? ` and off ${websiteName}` : ''}? ${n === 1 ? 'It stays' : 'They stay'} in the inventory.`)) return;
     setMoving('remove');
     try {
       const r = await setPoolFor(picked.map((i) => i.id), null);
@@ -511,22 +516,22 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
     }
   };
 
-  // The Palmstreet CSV: the pool's plants that aren't on the website (one
+  // The Palmstreet CSV: the Palmstreet list's plants (one
   // plant listed in two stores could sell twice) and aren't lined up in an
   // upcoming event (they sell in that event).
   const exportPool = () => {
-    const offSite = inPool.filter((i) => !onWebsite(i));
+    const offSite = inPool.filter((i) => i.salePool === IN_POOL);
     const listable = offSite.filter((i) => !(i.saleId && openSaleIds.has(i.saleId)));
     const held = offSite.length - listable.length;
     const web = inPool.length - offSite.length;
     const r = exportPoolToPalmstreet(listable);
     if (!r.ok) {
       showToast(!listable.length && (held || web)
-        ? `Nothing to export — ${[held && `${held} in an upcoming sale event`, web && `${web} on the website`].filter(Boolean).join(', ')}`
+        ? `Nothing to export — ${[held && `${held} in an upcoming sale event`, web && `${web} on a website list`].filter(Boolean).join(', ')}`
         : r.reason, 'error');
       return;
     }
-    showToast(`Exported ${r.count} plants${r.unpriced ? ` · ${r.unpriced} at $0 (no price)` : ''}${held ? ` · ${held} in an upcoming event` : ''}${web ? ` · ${web} on the website left out` : ''}`);
+    showToast(`Exported ${r.count} plants${r.unpriced ? ` · ${r.unpriced} at $0 (no price)` : ''}${held ? ` · ${held} in an upcoming event` : ''}${web ? ` · ${web} on a website list left out` : ''}`);
   };
 
   // The Palmstreet CSV of exactly the selected plants. They stay selected.
@@ -598,8 +603,8 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   };
 
   const subtitle = view === 'calendar' ? 'Sale events — put plants into them.'
-    : view === 'website' ? 'Plants for the website. Nothing goes live until an admin confirms it.'
-      : `Plants for Palmstreet — the CSV and sale events${canWebsite ? '. Select some to move them to the website' : ''}.`;
+    : list.site ? `Plants for ${list.label}. ${tab === 'website' ? 'Nothing goes live until an admin confirms it.' : 'They wait here until that website is connected.'}`
+      : `Plants for Palmstreet — the CSV and sale events${canWebsite ? '. Select some to move them to a website' : ''}.`;
 
   return (
     <div className="space-y-4">
@@ -608,10 +613,9 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
           <h2 className="text-lg font-semibold text-gray-900">For Sale</h2>
           <p className="text-xs text-gray-500 hidden sm:block">{subtitle}</p>
         </div>
-        <div className="flex w-full sm:w-auto rounded-xl bg-gray-100 p-1" role="tablist">
+        <div className={`${lists.length > 2 ? 'grid grid-cols-2' : 'flex'} sm:flex w-full sm:w-auto rounded-xl bg-gray-100 p-1`} role="tablist">
           {[
-            { id: 'palmstreet', label: 'Palmstreet', icon: LayoutGrid, n: counts.palmstreet },
-            { id: 'website', label: 'Website', icon: Globe, n: counts.website },
+            ...lists.map((l) => ({ id: l.id, label: l.label, icon: l.site ? Globe : LayoutGrid, n: countOf(l) })),
             { id: 'calendar', label: 'Calendar', icon: CalendarDays },
           ].map((t) => {
             const Icon = t.icon;
@@ -620,7 +624,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                 key={t.id} type="button" role="tab" aria-selected={view === t.id} onClick={() => setView(t.id)}
                 className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap ${view === t.id ? 'bg-white shadow text-gray-900' : 'text-gray-500'}`}
               >
-                <Icon className="w-4 h-4 shrink-0" /> {t.label}
+                <Icon className={`w-4 h-4 shrink-0 ${lists.length > 2 ? 'hidden sm:block' : ''}`} /> {t.label}
                 {t.n != null && <span className={`text-xs tabular-nums ${view === t.id ? 'text-gray-500' : 'text-gray-400'}`}>{t.n}</span>}
               </button>
             );
@@ -628,7 +632,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
         </div>
       </div>
 
-      {view === 'website' && isBae && (
+      {list.site && isBae && (
         <WebsiteTabs items={listItems} sellerById={sellerById} plant={plantView} sub={anthView} onOpen={openWebTab} />
       )}
 
@@ -648,6 +652,12 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
         <div className="flex gap-2 items-start bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-3 py-2.5 text-sm">
           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
           <span>Run migration <b>0055_plant_videos_notes</b> in the Supabase SQL editor — until then each plant keeps one video and notes can't be saved.</span>
+        </div>
+      )}
+      {tab === 'boygardening' && status?.boyGardeningMigrated === false && (
+        <div className="flex gap-2 items-start bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-3 py-2.5 text-sm">
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+          <span>Run migration <b>0057_boygardening_list</b> in the Supabase SQL editor, then reload — until then no plants can go on this list.</span>
         </div>
       )}
       {uploads.jobs.length > 0 && (
@@ -700,6 +710,13 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
               }} />
           )}
 
+          {tab === 'boygardening' && (
+            <div className="flex items-start gap-2 bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-700">
+              <Store className="w-4 h-4 mt-0.5 shrink-0" />
+              <span><b className="text-gray-900">boygardening.com isn't connected yet.</b> Add, edit and move plants here now — making them live from this tab comes once it is.</span>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2">
             {reviews && toConfirm.length > 0 && (
               <button
@@ -728,7 +745,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                 )}
               </div>
             )}
-            {(tab === 'palmstreet' || canWebsite) && (
+            {(!list.site || canWebsite) && (
               <>
                 <button
                   type="button" onClick={() => { setNewSeller(null); setCreating(true); }} disabled={unmigrated}
@@ -739,7 +756,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                 </button>
                 <button
                   type="button" onClick={() => setAdding(true)} disabled={unmigrated}
-                  title={`Scan the tags of plants already in the inventory to add them to ${addTab?.label || (tab === 'website' ? 'the website' : 'Palmstreet')} (or search by SKU / name)`}
+                  title={`Scan the tags of plants already in the inventory to add them to ${addTab?.label || addTo.label} (or search by SKU / name)`}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gray-900 active:bg-gray-700 text-white text-sm font-semibold disabled:opacity-40"
                 >
                   <ScanLine className="w-4 h-4" /> Scan plants
@@ -774,7 +791,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
             )}
             {tab === 'palmstreet' && tabItems.length > 0 && (
               <button
-                type="button" onClick={exportPool} title="The Palmstreet CSV of the plants not on the website or in an upcoming event"
+                type="button" onClick={exportPool} title="The Palmstreet CSV of this list's plants that aren't in an upcoming event"
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100"
               >
                 <Download className="w-4 h-4" /> Export CSV
@@ -879,30 +896,22 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                       <Globe className="w-4 h-4" /> Confirm &amp; go live ({pickedPublish.length})
                     </button>
                   )}
-                  {canWebsite && toPush.length > 0 && (
+                  {canWebsite && lists.filter((l) => l !== list).map((l) => (
                     <button
-                      type="button" onClick={() => (isBae && toPush.some(isAnthurium) ? setTabFor('push') : moveWebsite('push'))} disabled={!!moving}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-500 active:bg-emerald-600 text-white text-sm font-semibold disabled:opacity-40"
+                      key={l.id} type="button" disabled={!!moving}
+                      onClick={() => (isBae && !list.site && pickedAnth.length ? setTabFor(l.id) : moveTo(l))}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/15 active:bg-white/25 text-sm font-semibold disabled:opacity-40"
                     >
-                      {moving === 'push' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
-                      Move to Website list ({toPush.length})
+                      {moving === l.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
+                      Move to {l.label} ({picked.length})
                     </button>
-                  )}
-                  {canWebsite && isBae && tab === 'website' && pickedAnth.length > 0 && (
+                  ))}
+                  {canWebsite && isBae && list.site && pickedAnth.length > 0 && (
                     <button
                       type="button" onClick={() => setTabFor('webtab')} disabled={!!moving}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/15 active:bg-white/25 text-sm font-semibold disabled:opacity-40"
                     >
                       <Folder className="w-4 h-4" /> Anthurium tab ({pickedAnth.length})
-                    </button>
-                  )}
-                  {canWebsite && toPull.length > 0 && (
-                    <button
-                      type="button" onClick={() => moveWebsite('pull')} disabled={!!moving}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/15 active:bg-white/25 text-sm font-semibold disabled:opacity-40"
-                    >
-                      {moving === 'pull' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />}
-                      Move to Palmstreet ({toPull.length})
                     </button>
                   )}
                   <button
@@ -936,8 +945,8 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                   )}
                 </div>
               )}
-              {!canWebsite && tab === 'website' && picked.length > 0 && (
-                <div className="text-[11px] text-gray-300">Only an admin can take plants off the website.</div>
+              {!canWebsite && list.site && picked.length > 0 && (
+                <div className="text-[11px] text-gray-300">Only an admin can take plants off a website list.</div>
               )}
             </div>
           )}
@@ -948,10 +957,10 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
                 : webTab
                   ? (canWebsite ? `Nothing in ${webTab.label} yet — tap Scan plants or New plants to add some${webTab.sub ? ' here, or select anthuriums on another tab and tap Anthurium tab' : ''}.`
                     : `Nothing in ${webTab.label} yet. An admin puts plants there.`)
-                : tab === 'website'
-                  ? (canWebsite ? 'Nothing on the website yet — tap New plants or Scan plants, or select plants on the Palmstreet tab and tap Move to website.'
-                    : 'Nothing on the website yet. An admin puts plants there.')
-                  : inPool.length ? 'Every plant is on the website — tap New plants or Scan plants to bring more in.'
+                : list.site
+                  ? (canWebsite ? `Nothing on the ${list.label} list yet — tap New plants or Scan plants, or select plants on another tab and tap Move to ${list.label}.`
+                    : `Nothing on the ${list.label} list yet. An admin puts plants there.`)
+                  : inPool.length ? 'Every plant is on a website list — tap New plants or Scan plants to bring more in.'
                     : `For Sale is empty — tap New plants to create some, or Scan plants to scan ones you already have. Codes start at ${nextLetter}1.`}
             </div>
           ) : (
@@ -986,7 +995,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
 
       {adding && (
         <AddPlantsSheet
-          items={items} target={addTo} webTab={addTab} tabOf={isBae ? tabOf : null} startScanning
+          items={items} target={addTo} lists={lists} webTab={addTab} tabOf={isBae ? tabOf : null} startScanning
           onAdd={addToPool} onClose={() => setAdding(false)} showToast={showToast}
         />
       )}
@@ -1042,12 +1051,13 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
         <PlantSheet
           key={openItem.id}
           item={openItem}
+          lists={lists}
           sales={sales}
           openSaleIds={openSaleIds}
           pausedSaleIds={pausedSaleIds}
           shopifyConnected={shopifyOn}
           canWebsite={canWebsite}
-          webTab={isBae && onWebsite(openItem) ? tabOf(openItem) : null}
+          webTab={isBae && openItem.salePool !== IN_POOL ? tabOf(openItem) : null}
           labels={labelsOf(openItem)}
           notesOn={notesOn}
           showToast={showToast}
@@ -1071,18 +1081,18 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
       )}
       {tabFor && picked.length > 0 && (
         <Modal
-          title={tabFor === 'push' ? `Move ${toPush.length} plant${toPush.length === 1 ? '' : 's'} to the Website list` : `Anthurium tab for ${pickedAnth.length} plant${pickedAnth.length === 1 ? '' : 's'}`}
+          title={tabTo ? `Move ${picked.length} plant${picked.length === 1 ? '' : 's'} to ${tabTo.label}` : `Anthurium tab for ${pickedAnth.length} plant${pickedAnth.length === 1 ? '' : 's'}`}
           onClose={() => setTabFor(null)}
         >
-          {tabFor === 'push' && (
+          {tabTo && (
             <p className="text-sm text-gray-600 mb-3">
-              Which Anthurium tab should {pickedAnth.length < toPush.length ? `the ${pickedAnth.length} anthurium${pickedAnth.length === 1 ? '' : 's'}` : toPush.length === 1 ? 'it' : 'they'} go in?
-              {pickedAnth.length < toPush.length && ` The rest go by type: ${websiteTabSummary(toPush.filter((i) => !isAnthurium(i)), sellerById)}.`}
+              Which Anthurium tab should {pickedAnth.length < picked.length ? `the ${pickedAnth.length} anthurium${pickedAnth.length === 1 ? '' : 's'}` : picked.length === 1 ? 'it' : 'they'} go in?
+              {pickedAnth.length < picked.length && ` The rest go by type: ${websiteTabSummary(picked.filter((i) => !isAnthurium(i)), sellerById)}.`}
             </p>
           )}
           <WebsiteTabChoices
             value={tabFor === 'webtab' && new Set(pickedAnth.map((i) => tabOf(i).sub)).size === 1 ? tabOf(pickedAnth[0]).sub : undefined}
-            auto={tabFor === 'push' ? anthuriumSummary(toPush, sellerById) : null}
+            auto={tabTo ? anthuriumSummary(picked, sellerById) : null}
             busy={tabKey} onPick={pickTab}
           />
         </Modal>
@@ -1115,7 +1125,7 @@ function ShopifyPanel({ status, syncing, isAdmin, onSync, onDismiss }) {
   if (!status.configured && !isAdmin) {
     return (
       <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-700">
-        <Store className="w-4 h-4 shrink-0" /> The website (Shopify) isn't connected for this brand yet — plants on the Website list wait here until it is.
+        <Store className="w-4 h-4 shrink-0" /> The website (Shopify) isn't connected for this brand yet — plants on this list wait here until it is.
       </div>
     );
   }
@@ -1124,7 +1134,7 @@ function ShopifyPanel({ status, syncing, isAdmin, onSync, onDismiss }) {
       <div className="bg-white border border-gray-200 rounded-xl px-3 py-3 text-sm text-gray-700 space-y-1.5">
         <div className="flex items-center gap-2 font-semibold text-gray-900"><Store className="w-4 h-4" /> Shopify isn't connected</div>
         <p className="text-xs text-gray-600">
-          Plants on the Website list wait here until the store is connected. To connect: in Shopify's Dev Dashboard create an app for this store
+          Plants on this list wait here until the store is connected. To connect: in Shopify's Dev Dashboard create an app for this store
           (scopes: products, inventory, files, publications, locations, orders, customers, fulfillment orders), install it, then add these
           Vercel environment variables and redeploy:
         </p>

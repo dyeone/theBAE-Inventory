@@ -2,14 +2,29 @@
 // api/_lib/shopify.js) is authoritative; these mirror it for display.
 import { canGoLive } from '../sales/liveStatus.js';
 
-// ONE pool (2026-11-19). A plant's salePool says whether it's also on the
-// website (the values predate the single pool; see api/_lib/pool.js):
-export const IN_POOL = 'palmstreet';    // in the pool only — Palmstreet CSV, sale events
-export const ON_WEBSITE = 'shopify';    // pushed to the website (the Shopify store)
+// ONE pool (2026-11-19). A plant's salePool says which of its lists the plant
+// is on — always exactly one (see api/_lib/pool.js):
+export const IN_POOL = 'palmstreet';            // Palmstreet CSV, sale events
+export const ON_WEBSITE = 'shopify';            // the brand's own website (the Shopify store)
+export const ON_BOYGARDENING = 'boygardening';  // BoyGardening's website (BAE, 0057) — not connected: plants wait there
 export const FOR_SALE_STATUSES = ['available', 'listed', 'acclimated'];
 
 export const isForSale = (i) => !!i && !i.deletedAt && FOR_SALE_STATUSES.includes(i.status) && !i.shipmentBoxId;
 export const onWebsite = (i) => i?.salePool === ON_WEBSITE;
+
+// The lists as the tab shows them (2026-12-27, operator: "edit website to
+// theBAE website, and add a new tab as BoyGardening website … listings can be
+// transferred among" the three). id: the tab; site: it's a website — an
+// admin's call, with the tabs by type of plant.
+const PALMSTREET = { id: 'palmstreet', pool: IN_POOL, label: 'Palmstreet', site: false };
+const BAE_LISTS = [
+  PALMSTREET,
+  { id: 'website', pool: ON_WEBSITE, label: 'theBAE Website', site: true },
+  { id: 'boygardening', pool: ON_BOYGARDENING, label: 'BoyGardening Website', site: true },
+];
+const OTHER_LISTS = [PALMSTREET, { id: 'website', pool: ON_WEBSITE, label: 'Website', site: true }];
+export const listsFor = (isBae) => (isBae ? BAE_LISTS : OTHER_LISTS);
+export const listOf = (i, lists) => lists.find((l) => l.pool === i?.salePool) || null;
 
 // Plants in the pool right now (sold / boxed / trashed ones drop out).
 export function poolItems(items) {
@@ -108,6 +123,14 @@ export function shopifyBadge(item, pausedSaleIds, connected) {
     return behind ? { tone: 'warn', label: 'Changes not live', detail: 'Buyers still see it as last confirmed — confirm to update it', confirm: true } : { tone: 'ok', label: 'Live', detail: 'Listed on the website' };
   }
   return { tone: 'wait', label: 'Not live', detail: 'Buyers can\'t see it until it\'s confirmed', confirm: true };
+}
+
+// The same for whichever list the plant is on; null = Palmstreet, which has no
+// listing to follow.
+export function listBadge(item, pausedSaleIds, connected) {
+  if (onWebsite(item)) return shopifyBadge(item, pausedSaleIds, connected);
+  if (item?.salePool === ON_BOYGARDENING) return { tone: 'wait', label: 'Not live', detail: 'BoyGardening\'s website isn\'t connected yet — it waits here' };
+  return null;
 }
 
 // What's missing before a plant is ready to list anywhere.

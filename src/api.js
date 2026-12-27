@@ -162,9 +162,9 @@ export const api = {
   assignItemsToSale: ({ itemIds, saleId }) =>
     request('/items', { method: 'POST', body: { action: 'assign-to-sale', itemIds, saleId } }),
   // For Sale tab (api/_lib/pool.js + shopify.js). pool: 'palmstreet' |
-  // 'shopify' | null (out of the tab). Joining a pool mints the plant's code.
+  // 'shopify' | 'boygardening' | null (out of the tab). Joining a pool mints the plant's code.
   poolStatus: () => request('/items?action=pool-status'),
-  // websiteTab (with pool 'shopify'): the Anthurium tab of the Website list
+  // websiteTab (with a website's pool): the Anthurium tab of that list
   // the anthuriums among them go in.
   poolSet: ({ itemIds, pool, websiteTab }) =>
     request('/items', { method: 'POST', body: { action: 'pool-set', itemIds, pool, websiteTab } }),
