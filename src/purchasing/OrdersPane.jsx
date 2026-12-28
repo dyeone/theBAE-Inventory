@@ -18,7 +18,30 @@ export function OrdersPane({ varieties, species, isAdmin, showToast, setConfirmD
   const [err, setErr] = useState('');
   const [importOpen, setImportOpen] = useState(false);
 
-  const refresh = useCallback(async () => {
+  // Sold and left: { progress: { poId }, lines: { lineId } }, null = loading.
+  // Loaded for every order once, then only for the order that was touched.
+  const [counts, setCounts] = useState(null);
+  const [countsErr, setCountsErr] = useState(false);
+  const loadCounts = useCallback(async (poId) => {
+    try {
+      const r = await api.purchaseOrderSoldLeft(poId);
+      setCountsErr(false);
+      setCounts(prev => {
+        if (!poId) return r;
+        if (!prev) return prev; // the full load is still on its way
+        const progress = { ...prev.progress, ...r.progress };
+        if (!r.progress?.[poId]) delete progress[poId];
+        return { progress, lines: { ...prev.lines, ...r.lines } };
+      });
+    } catch { setCountsErr(true); }
+  }, []);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadCounts();
+  }, [loadCounts]);
+
+  const refresh = useCallback(async (poId) => {
+    if (typeof poId === 'string') loadCounts(poId);
     try {
       const statuses = [...activeFilters].join(',') || 'draft,ordered';
       const fresh = await api.listPurchaseOrders(statuses);
@@ -30,7 +53,7 @@ export function OrdersPane({ varieties, species, isAdmin, showToast, setConfirmD
     } finally {
       setLoading(false);
     }
-  }, [activeFilters, onItemsChanged]);
+  }, [activeFilters, onItemsChanged, loadCounts]);
 
   useEffect(() => {
     let cancelled = false;
@@ -165,7 +188,11 @@ export function OrdersPane({ varieties, species, isAdmin, showToast, setConfirmD
               isAdmin={isAdmin}
               showToast={showToast}
               setConfirmDialog={setConfirmDialog}
-              onChanged={refresh}
+              onChanged={() => refresh(po.id)}
+              soldLeft={counts && counts.progress}
+              lineCounts={counts?.lines}
+              countsError={countsErr}
+              onLoadCounts={(all) => loadCounts(all || !counts ? undefined : po.id)}
               onSpeciesChanged={onSpeciesChanged}
             />
           ))}

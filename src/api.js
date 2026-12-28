@@ -266,6 +266,8 @@ export const api = {
   // "received items" CSV export). No cost fields — any brand member.
   // Per-PO sell-through counts { [poId]: { received, sold } }.
   purchaseOrderSoldProgress: () => request('/purchase-orders?action=sold-progress').then(r => r.progress || {}),
+  // { progress: { poId: counts }, lines: { lineId: counts } } — one order, or all.
+  purchaseOrderSoldLeft: (id) => request(`/purchase-orders?action=sold-progress${id ? `&id=${encodeURIComponent(id)}` : ''}`),
   purchaseOrderReceivedItems: (id) =>
     request(`/purchase-orders?action=received-items&id=${encodeURIComponent(id)}`),
   createPurchaseOrder: ({ supplier, shippingFee, notes, itemType, itemStatus, itemNotes } = {}) =>

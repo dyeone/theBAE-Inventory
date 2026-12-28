@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Trash2, Loader2, Check } from 'lucide-react';
 import { api } from '../api.js';
+import { LineSoldLeft } from './SoldLeft.jsx';
 import MarketPrice from '../market/MarketPrice.jsx';
 
 // One line in an expanded PO. Editing rules:
@@ -10,7 +11,7 @@ import MarketPrice from '../market/MarketPrice.jsx';
 //     nothing received — suppliers revise orders after they're placed
 //   - poStatus = received → fully read-only
 
-export function PurchaseOrderLineRow({ line, species, varieties = [], receivedItemIds = [], poStatus, poId, poItemType, isAdmin, showToast, onChanged, onSpeciesChanged }) {
+export function PurchaseOrderLineRow({ line, species, varieties = [], receivedItemIds = [], soldLeft, poStatus, poId, poItemType, isAdmin, showToast, onChanged, onSpeciesChanged }) {
   // Local form state — initialized once from props, not reset on prop
   // changes. Preserving mid-typed input across refreshes is a feature.
   // The server strips unitWholesalePrice for non-admin viewers — every
@@ -301,7 +302,8 @@ export function PurchaseOrderLineRow({ line, species, varieties = [], receivedIt
             </>
           )}
           {!isDraft && (
-            <span className="ml-auto flex items-center gap-2">
+            <span className="ml-auto flex items-center gap-x-3 gap-y-1.5 flex-wrap justify-end">
+              {line.quantityReceived > 0 && <LineSoldLeft counts={soldLeft} />}
               <span className="text-gray-500">
                 Received <span className="font-semibold text-gray-900">{line.quantityReceived}</span>/{line.quantityOrdered}
                 {line.quantityReceived > line.quantityOrdered && (

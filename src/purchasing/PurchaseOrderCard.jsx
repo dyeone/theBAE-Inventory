@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Loader2, Trash2, Check, Truck, Upload, Plus,
 import { api } from '../api.js';
 import { BRANDS, DEFAULT_BRAND, brandName } from '../brands.js';
 import { PurchaseOrderLineRow } from './PurchaseOrderLineRow.jsx';
+import { SoldLeftSection } from './SoldLeft.jsx';
 import { NameAutocomplete } from './NameAutocomplete.jsx';
 import { UpdateOrderModal } from './UpdateOrderModal.jsx';
 import { buildReceivedCsv, receivedCsvFilename, downloadCsv } from './receivedExport.js';
@@ -13,7 +14,7 @@ const STATUS_CLASS = {
   received: 'bg-emerald-500',
 };
 
-export function PurchaseOrderCard({ po, species, varieties, speciesById, isAdmin, showToast, onChanged, onSpeciesChanged, setConfirmDialog }) {
+export function PurchaseOrderCard({ po, species, varieties, speciesById, isAdmin, showToast, onChanged, onSpeciesChanged, setConfirmDialog, soldLeft, lineCounts, countsError, onLoadCounts }) {
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState(null);
   const [receivedItems, setReceivedItems] = useState([]);
@@ -152,6 +153,7 @@ export function PurchaseOrderCard({ po, species, varieties, speciesById, isAdmin
   };
 
   const isDraft = po.status === 'draft';
+  const sold = soldLeft?.[po.id];   // undefined until something is received
   const poReceivedCount = (lines || []).reduce((sum, l) => sum + (l.quantityReceived || 0), 0);
 
   // Species rows carry only varietyId — look up the NAME so a line reads
@@ -165,7 +167,7 @@ export function PurchaseOrderCard({ po, species, varieties, speciesById, isAdmin
     <div className="bg-white rounded-xl border border-gray-200">
       <button
         type="button"
-        onClick={() => setOpen(v => !v)}
+        onClick={() => { if (!open && po.status !== 'draft') onLoadCounts?.(); setOpen(v => !v); }}
         className="w-full text-left px-4 py-3 flex items-start gap-3 hover:bg-gray-50"
       >
         <div className="mt-0.5 text-gray-400">
@@ -189,12 +191,26 @@ export function PurchaseOrderCard({ po, species, varieties, speciesById, isAdmin
             {' · '}
             {po.unitCount} {po.unitCount === 1 ? 'unit' : 'units'}
             {po.shippingFee > 0 && ` + $${parseFloat(po.shippingFee).toFixed(2)} ship`}
+            {!isDraft && sold && (
+              <>
+                {' · '}<span className="font-semibold text-gray-900">{sold.sold.toLocaleString('en-US')} sold</span>
+                {' · '}<span className="font-semibold text-gray-900">{sold.left.toLocaleString('en-US')} left</span>
+              </>
+            )}
           </div>
         </div>
       </button>
 
       {open && (
         <div className="border-t border-gray-100">
+          {!isDraft && lines && (
+            <SoldLeftSection
+              progress={soldLeft ? sold : null}
+              error={countsError}
+              onRetry={() => onLoadCounts?.(true)}
+              lines={lines}
+            />
+          )}
           {/* Header editors */}
           <div className="px-4 py-3 grid grid-cols-1 md:grid-cols-3 gap-3 bg-gray-50/60">
             <Field label="Supplier">
@@ -292,6 +308,7 @@ export function PurchaseOrderCard({ po, species, varieties, speciesById, isAdmin
                   species={sp ? { ...sp, varietyName: sp.varietyName || varietyNameById.get(sp.varietyId) || '' } : sp}
                   varieties={varieties}
                   receivedItemIds={receivedItems.filter(r => r.lineId === line.id).map(r => r.inventoryItemId)}
+                  soldLeft={lineCounts?.[line.id]}
                   poStatus={po.status}
                   poId={po.id}
                   poItemType={po.itemType || 'plant'}
