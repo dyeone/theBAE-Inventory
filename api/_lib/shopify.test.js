@@ -482,6 +482,10 @@ function listedPlant(shopify) {
 // The store's side of species + brand: its product fields (state.fields), and
 // the tags and field values each product ends up with (state.store).
 function labelAnswer(state, operation, variables) {
+  if (operation === 'Exist') {
+    if (state.existDown) return { errors: [{ message: 'Unavailable' }] };
+    return { data: { nodes: variables.ids.map((id) => ((state.deleted || []).includes(id) ? null : { id })) } };
+  }
   if (operation === 'Fields') {
     if (state.fieldsDown) return { errors: [{ message: 'Fields unavailable' }] };
     return { data: { metafieldDefinitions: { nodes: copy(state.fields || []) } } };
@@ -598,7 +602,9 @@ async function stockPass(state, { stockOnly = true, remoteStatus = 'ACTIVE', fai
     else if (operation === 'PM') data = { product: { id: variables.id, media: { nodes: [{ id: 'old-photo', mediaContentType: 'IMAGE' }] } } };
     else if (operation === 'Media') data = { productUpdate: { product: { id: variables.product.id, media: { nodes: [{ id: 'new-photo', mediaContentType: 'IMAGE' }] } }, userErrors } };
     else if (operation === 'Del') data = { fileDelete: { deletedFileIds: variables.ids, userErrors } };
-    else if (operation === 'Pub') data = { publishablePublish: { userErrors } };
+    else if (operation === 'Create') {
+      data = { productCreate: { product: { id: 'gid://shopify/Product/new', handle: 'new', variants: { nodes: [{ id: 'new-variant', inventoryItem: { id: 'new-stock' } }] }, media: { nodes: [] } }, userErrors } };
+    } else if (operation === 'Pub') data = { publishablePublish: { userErrors } };
     else assert.fail(`Unexpected operation ${operation}`);
     return new Response(JSON.stringify({ data }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   });
@@ -763,10 +769,10 @@ test('a listing already up gets its species and brand, once; Others is theBAE', 
   assert.deepEqual(state.store[P1], { tags: ['plant-inventory', 'C58', 'Rare', 'Anthurium', 'theBAE'], fields: { 'custom.species': 'Anthurium', 'custom.brand': 'theBAE' } });
   assert.equal(shopState(state).lastError, null);
   // Nothing else about the listing is touched, and a second sync asks nothing.
-  assert.deepEqual(state.requests.map((r) => r.operation).filter((o) => !['Pubs', 'Fields'].includes(o)), ['Labels']);
+  assert.deepEqual(state.requests.map((r) => r.operation).filter((o) => !['Pubs', 'Fields', 'Exist'].includes(o)), ['Labels']);
   state.requests = [];
   await reconcile(state);
-  assert.deepEqual(state.requests, []);
+  assert.deepEqual(quiet(state), []);
 });
 
 test('each group is its brand, and a plant moved to another swaps it', async () => {
@@ -839,7 +845,7 @@ test('a listing whose labels are refused stays up, is marked, and is tried again
 });
 
 // ─── Nothing goes on the website, or changes there, by itself ────────────────
-const quiet = (state) => state.requests.map((r) => r.operation).filter((o) => !['Pubs', 'Fields'].includes(o));
+const quiet = (state) => state.requests.map((r) => r.operation).filter((o) => !['Pubs', 'Fields', 'Exist'].includes(o));
 
 test('no automatic sync puts a plant up, whatever state its listing is in', async () => {
   for (const shopify of [
@@ -944,4 +950,48 @@ test('a plant moved to BoyGardening\'s list leaves theBAE\'s store, by hand or b
     await stockPass(state, how);
     assert.deepEqual([quiet(state), item.shopify.status], [['St'], 'DRAFT'], JSON.stringify(how));
   }
+});
+
+test('a listing deleted in Shopify is forgotten by a check, and confirming makes a new one', async () => {
+  for (const status of ['ACTIVE', 'DRAFT']) for (const checkedFirst of [true, false]) {
+    const state = labelScenario({ shopify: { ...listedPlant().shopify, ...ONLINE, status, error: 'Shopify price: Product does not exist', orderName: '#9' } });
+    state.deleted = [P1];
+    const item = state.tables.inventory_items[0];
+    if (checkedFirst) {
+      const r = await stockPass(state, { stockOnly: false });
+      assert.deepEqual([quiet(state), r.changedIds, item.shopify], [[], ['plant-1'], { orderName: '#9' }]);
+    }
+    const r = await stockPass(state, { publish: true });
+    assert.deepEqual([r.errors, r.publishedIds], [[], ['plant-1']]);
+    assert.equal(requests(state, 'Create').length, 1);
+    const { productId, status: now, qty, orderName, error } = item.shopify;
+    assert.deepEqual([productId, now, qty, orderName, error], ['gid://shopify/Product/new', 'ACTIVE', 1, '#9', null]);
+    assert.equal(item.shopify.publishedTo.length, 4);
+    // The new one is there, so confirming again makes no second one.
+    await stockPass(state, { publish: true });
+    assert.equal(requests(state, 'Create').length, 1);
+  }
+});
+
+test('a listing is never forgotten unless Shopify says it is gone', async () => {
+  const state = labelScenario();
+  await reconcile(state);
+  const before = copy(state.tables.inventory_items[0].shopify);
+  state.existDown = true;
+  state.deleted = [P1];
+  await stockPass(state, { stockOnly: false });
+  await stockPass(state, { publish: true });
+  assert.deepEqual(state.tables.inventory_items[0].shopify, before);
+  assert.equal(requests(state, 'Create').length, 0);
+});
+
+test('a plant whose listing was deleted leaves the website list without an error', async () => {
+  const state = labelScenario();
+  await reconcile(state);
+  const item = state.tables.inventory_items[0];
+  state.deleted = [P1];
+  item.salePool = 'palmstreet';
+  state.requests = [];
+  const r = await stockPass(state, { stockOnly: false });
+  assert.deepEqual([quiet(state), r.errors, item.shopify], [[], [], {}]);
 });
