@@ -1844,6 +1844,7 @@ function StaffOrAdminInventory() {
           <FinancialView
             items={items}
             sales={sales}
+            sellers={sellers}
             onApplyRefunds={async (updates) => {
               try {
                 await api.upsertItems(updates);
