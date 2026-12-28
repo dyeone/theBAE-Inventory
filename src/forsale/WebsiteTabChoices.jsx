@@ -36,7 +36,7 @@ export function WebsiteTabChoices({ value, auto, busy, disabled, onPick }) {
           <span className="flex-1 min-w-0 truncate text-sm font-semibold text-gray-900">
             {t.label}{t.id === 'other' && <span className="font-normal text-gray-500"> · {t.brand}</span>}
           </span>
-        )))}
+        ), t.id === 'other' ? 'col-span-2' : ''))}
       </div>
     </div>
   );

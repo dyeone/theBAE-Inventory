@@ -2,7 +2,7 @@
 // listing on the store carries them as its Species and Brand (speciesOf,
 // brandOf). Two rows (2026-12-25, operator: "should be anthurium, begonia,
 // philodendron, monstera, under anthurium there will be equator, florain,
-// sunnyspot and others", then "also alocasia"):
+// sunnyspot and others", then "also alocasia"; BoyGardening added 2026-12-28):
 //
 // PLANT_TABS — the type of plant, read off its variety, so nobody picks it.
 // Types without a tab of their own (Hoya …) are in Other plants,
@@ -12,7 +12,7 @@
 // a tab by hand stays there (listingDetails.websiteTab, which only pool-set
 // writes — api/_lib/websiteTab.js). The rest sort themselves by the supplier
 // on the plant (`source`, from its purchase order) or its consignment seller;
-// anything from none of the three is in Others.
+// anything from none of them is in Others.
 //
 // So every website plant is in exactly one place.
 import { details } from './bulkEdit.js';
@@ -30,6 +30,7 @@ export const ANTHURIUM_TABS = [
   { id: 'equator', label: 'Equator', brand: 'Equator', from: /\bequator/i },
   { id: 'florain', label: 'Florain', brand: 'Florain', from: /\bflor(ai|ia)n\b/i },   // its orders are spelled both ways
   { id: 'sunnyspot', label: 'Sunny Spot', brand: 'Sunnyspot', from: /\bsunny\s*spot\b/i },   // brand: as thebae.live spells it
+  { id: 'boygardening', label: 'BoyGardening', brand: 'BoyGardening', from: /\bboy\s*gardening\b/i },   // the brand, not the BoyGardening Website list
   { id: 'other', label: 'Others', brand: 'theBAE' },
 ];
 const pick = (tabs, id) => tabs.find((t) => t.id === id) || null;
