@@ -3,7 +3,7 @@ import {
   DollarSign, TrendingUp, Receipt, Percent, ShoppingBag, Tag,
   Download, Calendar, Search, Upload, Truck,
   AlertCircle, Check, RotateCcw, FileText, X,
-  Box, Leaf, FlaskConical, Package, Sprout,
+  Box, Leaf, FlaskConical, Package, Sprout, Users,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api } from '../api.js';
@@ -13,15 +13,17 @@ import {
   fmt$, fmt$2, fmtPct, fmt1, inRange, rollup, effectiveRevenue, shippingRollup,
   buildBoxes, boxStats, boxesBetween,
 } from './financialHelpers.js';
+import { ConsignmentTab } from './ConsignmentTab.jsx';
 import { Kpi, PctBadge, StatusBadge, MonthlyDelta, ProfitTrendByName } from './FinancialChrome.jsx';
 
 const TABS = [
   { id: 'overview',  label: 'Overview',  icon: TrendingUp },
   { id: 'sold',      label: 'Sold Items', icon: ShoppingBag },
+  { id: 'consignment', label: 'Consignment', icon: Users },
   { id: 'cashflow',  label: 'Cashflow Sync', icon: RotateCcw },
 ];
 
-export function FinancialView({ items, sales, onApplyRefunds }) {
+export function FinancialView({ items, sales, sellers, onApplyRefunds }) {
   const [tab, setTab] = useState('overview');
   const [rangeId, setRangeId] = useState('all');
   const [customFrom, setCustomFrom] = useState(() => daysAgoIso(30));
@@ -96,15 +98,15 @@ export function FinancialView({ items, sales, onApplyRefunds }) {
         )}
       </div>
 
-      <div className="border-b border-gray-200">
-        <div className="flex gap-1 -mb-px">
+      <div className="border-b border-gray-200 overflow-x-auto overflow-y-hidden">
+        <div className="flex gap-1 w-max">
           {TABS.map(t => {
             const Ic = t.icon;
             return (
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
-                className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium border-b-2 transition active:bg-gray-100 ${
+                className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium border-b-2 transition active:bg-gray-100 whitespace-nowrap ${
                   tab === t.id
                     ? 'border-emerald-600 text-emerald-700'
                     : 'border-transparent text-gray-600 hover:text-gray-900'
@@ -119,6 +121,7 @@ export function FinancialView({ items, sales, onApplyRefunds }) {
 
       {tab === 'overview' && <Overview items={items} sales={sales} range={range} shipmentsByBox={shipmentsByBox} />}
       {tab === 'sold' && <SoldItems items={items} sales={sales} range={range} />}
+      {tab === 'consignment' && <ConsignmentTab items={items} sellers={sellers} sales={sales} range={range} />}
       {tab === 'cashflow' && <CashflowSync items={items} onApplyRefunds={onApplyRefunds} />}
     </div>
   );

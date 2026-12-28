@@ -19,7 +19,7 @@ function num(v) {
 
 // Effective commission % we keep on an item: per-plant override → seller
 // default → 0 (conservative: never invents commission we didn't agree to).
-function effectivePct(item, seller) {
+export function effectivePct(item, seller) {
   const own = num(item.commissionPct);
   if (own != null) return own;
   const def = seller ? num(seller.defaultCommissionPct) : null;

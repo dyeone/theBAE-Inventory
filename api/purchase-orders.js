@@ -2,6 +2,7 @@ import { supabase, requireAdmin, requireBrand, brandIdFromReq, newId, DEFAULT_BR
 import { wrap, methodNotAllowed } from './_lib/respond.js';
 import { brandSkuPrefix, nextSkuSerial, formatSkuSerial, parseSkuSerial, SKU_SUFFIX_END_RE } from './_lib/sku.js';
 import { installDomMatrixPolyfill } from './_lib/domMatrix.js';
+import { tallySold } from './_lib/soldProgress.js';
 
 // Purchase orders. Action-dispatched. See:
 //   docs/superpowers/specs/2026-05-22-purchasing-catalog-and-receive-design.md
@@ -151,15 +152,20 @@ async function list(req, res, brandId, isAdminUser) {
   if (error) { const e = new Error(error.message); e.status = 500; throw e; }
 
   const ids = (pos || []).map(p => p.id);
-  let lineRows = [];
+  const lineRows = [];
   if (ids.length) {
-    const { data: lines, error: lErr } = await supabase
-      .from('purchase_order_lines')
-      .select('"purchaseOrderId", "quantityOrdered"')
-      .eq('brandId', brandId)
-      .in('purchaseOrderId', ids);
-    if (lErr) { const e = new Error(lErr.message); e.status = 500; throw e; }
-    lineRows = lines || [];
+    for (let from = 0; ; from += 1000) {
+      const { data: lines, error: lErr } = await supabase
+        .from('purchase_order_lines')
+        .select('"purchaseOrderId", "quantityOrdered"')
+        .eq('brandId', brandId)
+        .in('purchaseOrderId', ids)
+        .order('id')
+        .range(from, from + 999);
+      if (lErr) { const e = new Error(lErr.message); e.status = 500; throw e; }
+      lineRows.push(...(lines || []));
+      if (!lines || lines.length < 1000) break;
+    }
   }
   const tally = new Map();
   for (const l of lineRows) {
@@ -267,39 +273,24 @@ async function receivedItemsExport(req, res, brandId) {
   });
 }
 
-// Per-PO sell-through: of the plants each order has received, how many have
-// sold. One call for every order of the brand (the consultant's list shows
-// a percentage per card). Counts only — no prices, no costs.
+// Sold and left, per order and per order line. One call covers every order of
+// the brand; ?id= asks about one order only. Counts only — no prices, no costs.
 async function soldProgress(req, res, brandId) {
-  const page = async (build) => {
-    const out = [];
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await build().range(from, from + 999);
-      if (error) { const e = new Error(error.message); e.status = 500; throw e; }
-      out.push(...(data || []));
-      if (!data || data.length < 1000) break;
-    }
-    return out;
-  };
-  const lines = await page(() => supabase.from('purchase_order_lines').select('id, "purchaseOrderId"').eq('brandId', brandId));
-  const poByLine = new Map(lines.map(l => [l.id, l.purchaseOrderId]));
-  const received = await page(() => supabase.from('purchase_order_received_items').select('"lineId", "inventoryItemId"').eq('brandId', brandId));
-  const poByItem = new Map();
-  for (const r of received) { const po = poByLine.get(r.lineId); if (po) poByItem.set(r.inventoryItemId, po); }
-  const ids = [...poByItem.keys()];
-  const progress = {};
-  const bump = (po, k) => { const t = progress[po] || (progress[po] = { received: 0, sold: 0 }); t[k] += 1; };
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data, error } = await supabase
-      .from('inventory_items').select('id, status').eq('brandId', brandId).in('id', ids.slice(i, i + 200));
+  const rows = [];
+  // By the ORDER's brand: a plant transferred to the other brand takes its
+  // received row's brandId along, but it still came in on this order.
+  for (let from = 0; ; from += 1000) {
+    let q = supabase
+      .from('purchase_order_received_items')
+      .select('id, "lineId", item:inventory_items(status, "brandId", "deletedAt"), line:purchase_order_lines!inner("purchaseOrderId", "brandId")')
+      .eq('line.brandId', brandId);
+    if (req.query?.id) q = q.eq('line.purchaseOrderId', String(req.query.id));
+    const { data, error } = await q.order('id').range(from, from + 999);
     if (error) { const e = new Error(error.message); e.status = 500; throw e; }
-    for (const it of data || []) {
-      const po = poByItem.get(it.id);
-      bump(po, 'received');
-      if (it.status === 'sold' || it.status === 'shipped' || it.status === 'delivered') bump(po, 'sold');
-    }
+    rows.push(...(data || []));
+    if (!data || data.length < 1000) break;
   }
-  return res.status(200).json({ progress });
+  return res.status(200).json(tallySold(rows, brandId));
 }
 
 // ─── header writes ──────────────────────────────────────────────────────────
