@@ -704,6 +704,24 @@ async function applyActive(cfg, state, item, sh, channels, assertCurrent) {
   await assertCurrent();
 }
 
+// Which of these products are no longer in the store (someone deleted them in
+// Shopify). Can't be asked → none, and the plants are handled as before.
+async function deletedProducts(cfg, ids) {
+  const gone = new Set();
+  try {
+    for (let k = 0; k < ids.length; k += 100) {
+      const ask = ids.slice(k, k + 100);
+      const d = await gql(cfg, 'query Exist($ids: [ID!]!) { nodes(ids: $ids) { id } }', { ids: ask });
+      if (d?.nodes?.length !== ask.length) return new Set();
+      ask.forEach((id, i) => { if (d.nodes[i] === null) gone.add(id); });
+    }
+  } catch { return new Set(); }
+  return gone;
+}
+// What's left of a plant's sync state without its listing: its order, if any.
+const ORDER_KEYS = ['orderGid', 'orderName', 'lineItemGid', 'fulfilledAt', 'fulfillmentId', 'trackingNumber'];
+const withoutListing = (sh) => Object.fromEntries(ORDER_KEYS.filter((k) => k in sh).map((k) => [k, sh[k]]));
+
 // false when the row is no longer this brand's (moved / purged mid-run).
 async function writeItemShopify(brandId, itemId, sh) {
   const { data, error } = await supabase.from('inventory_items').update({ shopify: sh }).eq('id', itemId).eq('brandId', brandId).select('id');
@@ -802,9 +820,21 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
       && /^plant is (sold|shipped|delivered)$/.test(sh.reason || '') ? 4 : RANK[want];
     const retiring = new Set((state.retire || []).map((r) => r.productId));
     const recentFail = (sh) => !!sh.errorAt && Date.now() - Date.parse(sh.errorAt) < 10 * 60 * 1000;
+    // A listing deleted in Shopify is forgotten: the plant reads as not live,
+    // and confirming it makes a new one. (Sold-out and archived ones aren't
+    // coming back, so they aren't asked about.)
+    const deleted = stockOnly ? new Set() : await deletedProducts(cfg, rows.filter((i) => {
+      const { want } = desiredListing(i, holding);
+      return i.shopify?.productId && (want === 'active' || (want !== 'sold-out' && i.shopify.status !== 'ARCHIVED'));
+    }).map((i) => i.shopify.productId));
     const plan = [];
     for (const item of rows) {
-      const sh = { ...(item.shopify || {}) };
+      let sh = { ...(item.shopify || {}) };
+      if (deleted.has(sh.productId)) {
+        sh = withoutListing(sh);
+        if (!(await writeItemShopify(brandId, item.id, sh))) continue;
+        changedIds.push(item.id);
+      }
       let { want, reason } = desiredListing(item, holding);
       if (retiring.has(sh.productId)) { want = 'gone'; reason = 'listing is being retired'; }
       if (stockOnly && want === 'active') continue;
