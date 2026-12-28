@@ -30,7 +30,7 @@ export const ANTHURIUM_TABS = [
   { id: 'equator', label: 'Equator', brand: 'Equator', from: /\bequator/i },
   { id: 'florain', label: 'Florain', brand: 'Florain', from: /\bflor(ai|ia)n\b/i },   // its orders are spelled both ways
   { id: 'sunnyspot', label: 'Sunny Spot', brand: 'Sunnyspot', from: /\bsunny\s*spot\b/i },   // brand: as thebae.live spells it
-  { id: 'boygardening', label: 'BoyGardening', brand: 'BoyGardening', from: /\bboy\s*gardening\b/i },   // the brand, not the BoyGardening Website list
+  { id: 'boygardening', label: 'BoyGardening', brand: 'BoyGardening', from: /\b(boy\s*gardening|nigel\s+con)\b/i },   // the brand, not the BoyGardening Website list; seller Nigel Con's plants are its (operator, 2026-12-28)
   { id: 'other', label: 'Others', brand: 'theBAE' },
 ];
 const pick = (tabs, id) => tabs.find((t) => t.id === id) || null;

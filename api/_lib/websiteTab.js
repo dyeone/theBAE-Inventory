@@ -16,7 +16,7 @@ export const isAnthurium = (row) => /^\s*anthurium/i.test(row?.variety || '');
 // them: its pages pick plants by these words.
 const SPECIES = ['Anthurium', 'Begonia', 'Philodendron', 'Monstera', 'Alocasia'];
 const BRANDS = { equator: 'Equator', florain: 'Florain', sunnyspot: 'Sunnyspot', boygardening: 'BoyGardening', other: 'theBAE' };
-const FROM = { equator: /\bequator/i, florain: /\bflor(ai|ia)n\b/i, sunnyspot: /\bsunny\s*spot\b/i, boygardening: /\bboy\s*gardening\b/i };
+const FROM = { equator: /\bequator/i, florain: /\bflor(ai|ia)n\b/i, sunnyspot: /\bsunny\s*spot\b/i, boygardening: /\b(boy\s*gardening|nigel\s+con)\b/i };
 export const LABELS = [...SPECIES, ...Object.values(BRANDS)];
 
 export function speciesOf(row) {

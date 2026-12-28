@@ -7,6 +7,8 @@ import {
 const sellers = new Map([
   ['s1', { id: 's1', name: 'Sunny spot', code: 'SUN' }],
   ['s2', { id: 's2', name: 'Aina', code: 'AN' }],
+  ['s3', { id: 's3', name: 'Nigel Con' }],
+  ['s4', { id: 's4', name: 'Nigel' }],
 ]);
 const ant = (over = {}) => ({ variety: 'Anthurium', ...over });
 const at = (item) => websiteTabOf(item, sellers).label;
@@ -30,6 +32,9 @@ test('anthuriums sort themselves by supplier or seller', () => {
   assert.equal(at(ant({ sellerId: 's1' })), 'Anthurium › Sunny Spot');
   assert.equal(at(ant({ source: 'Equator nursery' })), 'Anthurium › Equator');
   assert.equal(at(ant({ source: 'Boy Gardening' })), 'Anthurium › BoyGardening');
+  assert.equal(at(ant({ sellerId: 's3' })), 'Anthurium › BoyGardening');
+  assert.equal(at(ant({ sellerId: 's3', listingDetails: { websiteTab: 'other' } })), 'Anthurium › Others');
+  assert.equal(at(ant({ sellerId: 's4' })), 'Anthurium › Others');   // a different seller
   assert.equal(at(ant({ source: 'Brighten TC' })), 'Anthurium › Others');
   assert.equal(at(ant({ sellerId: 's2', source: null })), 'Anthurium › Others');
   assert.equal(websiteTabOf(ant(), undefined).label, 'Anthurium › Others');
