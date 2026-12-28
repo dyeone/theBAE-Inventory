@@ -152,15 +152,20 @@ async function list(req, res, brandId, isAdminUser) {
   if (error) { const e = new Error(error.message); e.status = 500; throw e; }
 
   const ids = (pos || []).map(p => p.id);
-  let lineRows = [];
+  const lineRows = [];
   if (ids.length) {
-    const { data: lines, error: lErr } = await supabase
-      .from('purchase_order_lines')
-      .select('"purchaseOrderId", "quantityOrdered"')
-      .eq('brandId', brandId)
-      .in('purchaseOrderId', ids);
-    if (lErr) { const e = new Error(lErr.message); e.status = 500; throw e; }
-    lineRows = lines || [];
+    for (let from = 0; ; from += 1000) {
+      const { data: lines, error: lErr } = await supabase
+        .from('purchase_order_lines')
+        .select('"purchaseOrderId", "quantityOrdered"')
+        .eq('brandId', brandId)
+        .in('purchaseOrderId', ids)
+        .order('id')
+        .range(from, from + 999);
+      if (lErr) { const e = new Error(lErr.message); e.status = 500; throw e; }
+      lineRows.push(...(lines || []));
+      if (!lines || lines.length < 1000) break;
+    }
   }
   const tally = new Map();
   for (const l of lineRows) {

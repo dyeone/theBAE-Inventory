@@ -3,6 +3,7 @@ import { Plus, Loader2, Upload } from 'lucide-react';
 import { api } from '../api.js';
 import { PurchaseOrderCard } from './PurchaseOrderCard.jsx';
 import { ImportOrderModal } from './ImportOrderModal.jsx';
+import { SoldLeftTable } from './SoldLeft.jsx';
 import { MarketStatus } from '../market/MarketPrice.jsx';
 
 const FILTERS = [
@@ -10,6 +11,10 @@ const FILTERS = [
   { id: 'ordered',  label: 'Ordered' },
   { id: 'received', label: 'Received' },
 ];
+
+// Every order is loaded; the filter buttons only pick which cards show, and
+// the sold-and-left table covers them all.
+const ALL_STATUSES = FILTERS.map(f => f.id).join(',');
 
 export function OrdersPane({ varieties, species, isAdmin, showToast, setConfirmDialog, onItemsChanged, onSpeciesChanged }) {
   const [activeFilters, setActiveFilters] = useState(new Set(['draft', 'ordered']));
@@ -43,8 +48,7 @@ export function OrdersPane({ varieties, species, isAdmin, showToast, setConfirmD
   const refresh = useCallback(async (poId) => {
     if (typeof poId === 'string') loadCounts(poId);
     try {
-      const statuses = [...activeFilters].join(',') || 'draft,ordered';
-      const fresh = await api.listPurchaseOrders(statuses);
+      const fresh = await api.listPurchaseOrders(ALL_STATUSES);
       setPos(fresh);
       setErr('');
       onItemsChanged?.();
@@ -53,14 +57,13 @@ export function OrdersPane({ varieties, species, isAdmin, showToast, setConfirmD
     } finally {
       setLoading(false);
     }
-  }, [activeFilters, onItemsChanged, loadCounts]);
+  }, [onItemsChanged, loadCounts]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const statuses = [...activeFilters].join(',') || 'draft,ordered';
-        const fresh = await api.listPurchaseOrders(statuses);
+        const fresh = await api.listPurchaseOrders(ALL_STATUSES);
         if (cancelled) return;
         setPos(fresh);
         setErr('');
@@ -77,13 +80,15 @@ export function OrdersPane({ varieties, species, isAdmin, showToast, setConfirmD
     // triggers — so depending on it loops the load (POs + items refetching
     // for as long as the tab is open). The effect only *calls* it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeFilters]);
+  }, []);
 
   const speciesById = useMemo(() => {
     const m = new Map();
     for (const s of species || []) m.set(s.id, s);
     return m;
   }, [species]);
+
+  const shown = pos.filter(po => activeFilters.has(po.status));
 
   const toggleFilter = (id) => {
     setActiveFilters(prev => {
@@ -143,6 +148,10 @@ export function OrdersPane({ varieties, species, isAdmin, showToast, setConfirmD
         </button>
       </div>
 
+      {!loading && !err && (
+        <SoldLeftTable orders={pos} progress={counts && counts.progress} error={countsErr} onRetry={() => loadCounts()} />
+      )}
+
       <MarketStatus showToast={showToast} className="px-1" />
 
       {importOpen && (
@@ -172,13 +181,13 @@ export function OrdersPane({ varieties, species, isAdmin, showToast, setConfirmD
         <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">
           {err} <button onClick={refresh} className="underline ml-2">retry</button>
         </div>
-      ) : pos.length === 0 ? (
+      ) : shown.length === 0 ? (
         <div className="bg-white rounded-xl border border-gray-200 p-10 text-center text-sm text-gray-500">
           No purchase orders match these filters.
         </div>
       ) : (
         <div className="space-y-2">
-          {pos.map(po => (
+          {shown.map(po => (
             <PurchaseOrderCard
               key={po.id}
               po={po}
