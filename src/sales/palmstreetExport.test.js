@@ -1,6 +1,8 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { parsePalmstreetOrders } from '../packing/parsePalmstreetOrders.js';
+import { namesAgree } from '../packing/nameMatch.js';
 import { exportSelectedToPalmstreet, exportPoolToPalmstreet, exportPalmstreetCsv, exportAvailableToPalmstreet, mediaCells, HEADERS } from './palmstreetExport.js';
 
 // The browser's download, caught.
@@ -119,4 +121,30 @@ test('picture columns: only .mp4 / .mov videos, so a .webm never takes the video
   assert.deepEqual(cells(['a.webm', 'b.m4v']), ['1', '2', '3']);
   assert.deepEqual(cells(['a.webm', 'b.MOV?x=1']), ['1', '2', 'b.MOV?x=1']);
   assert.deepEqual(cells(['c.mp4']), ['1', '2', 'c.mp4']);
+});
+
+test('a bae-gin event\'s titles carry the SKU after the lineup number; BAE\'s do not', () => {
+  const title = (over) => {
+    assert.equal(exportPalmstreetCsv({ id: 'e1', name: 'x' }, [plant(1, { lotNumber: '12', ...over })]).ok, true);
+    return titles()[0];
+  };
+  const gin = { brandId: 'bae-gin', sku: 'G-ANT-A012' };
+  assert.equal(title(gin), '012 G-ANT-A012 - Red Queen F3');
+  assert.equal(title({ ...gin, lotNumber: null }), 'G-ANT-A012 - Red Queen F3');
+  assert.equal(title({ ...gin, listingDetails: { title: '12 Dark Queen' } }), '012 G-ANT-A012 - Dark Queen');
+  assert.equal(title({ ...gin, name: 'g-ant-a012 Red Queen' }), '012 g-ant-a012 Red Queen');
+  assert.equal(title({ ...gin, name: '' }), '012 G-ANT-A012');
+  assert.equal(title({}), '012 Red Queen F3');
+  // Long names lose their end: the live monitor reads at most 60 characters.
+  const long = title({ ...gin, name: 'x'.repeat(90) });
+  assert.equal(long.length, 4 + 60);
+  assert.match(long, /^012 G-ANT-A012 - x+$/);
+});
+
+test('a sold line with that title reads back as one plant: its SKU and its lineup number', () => {
+  exportPalmstreetCsv({ id: 'e1', name: 'x' }, [plant(1, { brandId: 'bae-gin', sku: 'G-ANT-A012', lotNumber: '12' })]);
+  const [box] = parsePalmstreetOrders([{ 'Order number': '1', 'Recipient Name': 'Test Buyer', 'Street Line 1': '1 Test St', 'Item Title': titles()[0], 'Item Price': 10 }]);
+  assert.deepEqual(box.items.map((i) => [i.sku, i.lineupIndex, i.price]), [['G-ANT-A012', '12', 10]]);
+  assert.equal(namesAgree('012 G-MON-A012 - Red Queen', 'Monstera albo'), false);
+  assert.equal(namesAgree('012 G-MON-A012 - Red Queen', 'Red Queen F3'), true);
 });
