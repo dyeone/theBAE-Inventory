@@ -265,7 +265,7 @@ export function LineupBuilder({ sale, items, species, onSave, onClose }) {
       };
       // The price on screen is the one it's listed at.
       const p = prices.get(id);
-      if (priced && meta.kind !== 'giveaway' && p?.price && p.from !== 'own') row.listingPrice = p.price;
+      if (priced && meta.kind !== 'giveaway' && p?.from && p.from !== 'own') row.listingPrice = p.price;
       if (inSale.has(id)) updates.push(row); else joining.push(row);
     });
     updates.push(...stampStaged(joining));
@@ -305,8 +305,8 @@ export function LineupBuilder({ sale, items, species, onSave, onClose }) {
     if (groupBy === 'price') {
       PRICE_BUCKETS.forEach(b => { groups[b.label] = []; order.push(b.label); });
       filtered.forEach(item => {
-        const price = prices.get(item.id)?.price;
-        if (!price) {
+        const { price, from } = prices.get(item.id) || {};
+        if (!price || !from) {
           groups['No price set'].push(item);
           return;
         }
@@ -601,10 +601,11 @@ function PriceCell({ p, label, loading }) {
   let note = null;
   if (label && p?.from === 'recommended') note = <span className="text-emerald-700">Recommended</span>;
   else if (label && p?.from === 'market') note = <span className="text-sky-700" title={`${MARKET_SOURCE.name}: ${p.market.title}`}>PWB <span className="block sm:inline">{formatRange(p.market.lo, p.market.hi)}</span></span>;
-  else if (label && loading && !p?.price) note = 'checking…';
+  else if (label && !p?.from) note = loading ? 'checking…' : <span className="text-amber-700">No price</span>;
+  const price = p?.from || !loading ? p?.price : 0;
   return (
     <div className={`text-right flex-shrink-0 ${label ? 'min-w-16' : 'w-16'}`}>
-      <div className="text-sm sm:text-base font-medium text-gray-900">{p?.price ? `$${p.price.toFixed(0)}` : '—'}</div>
+      <div className="text-sm sm:text-base font-medium text-gray-900">{price ? `$${price.toFixed(price < 1 ? 2 : 0)}` : '—'}</div>
       {note && <div className="text-[11px] leading-tight whitespace-nowrap text-gray-400">{note}</div>}
     </div>
   );
