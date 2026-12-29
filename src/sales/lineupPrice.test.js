@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyLineup, lineupPrice, marketPrice } from './lineupPrice.js';
+import { applyLineup, lineupPrice, marketPrice, noPrice } from './lineupPrice.js';
 
 const pwb = { lo: 10.25, hi: 14.45 };
 
@@ -21,6 +21,13 @@ test('a plant already in the lineup keeps the price it has', () => {
   assert.deepEqual(lineupPrice({ listingPrice: 70 }, { recommended: 70, inLineup: true }), { price: 70, from: 'recommended' });
   assert.deepEqual(lineupPrice({}, { recommended: 70, inLineup: true }), { price: 70, from: 'recommended' });
   assert.deepEqual(lineupPrice({}, { market: pwb, inLineup: true }), { price: 12, from: 'market' });
+});
+
+test('no price from anyone: $0.60 at bae-gin, and any real price beats it', () => {
+  assert.equal(noPrice('bae-gin'), 0.6);
+  assert.equal(noPrice('bae'), 0);
+  assert.deepEqual(lineupPrice({ brandId: 'bae-gin' }), { price: 0.6, from: null });
+  assert.deepEqual(lineupPrice({ brandId: 'bae-gin' }, { market: pwb }), { price: 12, from: 'market' });
 });
 
 test('the market price is the middle of the range in whole dollars, never $0', () => {

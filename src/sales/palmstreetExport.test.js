@@ -93,6 +93,17 @@ test('three picture columns: cover first, the video kept', () => {
   assert.deepEqual(p([], ['v1.mp4'], { brandId: 'other' }), ['v1.mp4', '', '']);
 });
 
+test('a lineup plant nobody priced goes out at $0.60 at bae-gin, $0 elsewhere', () => {
+  const price = (over) => {
+    assert.equal(exportPalmstreetCsv({ id: 'e1', name: 'x' }, [plant(1, over)]).ok, true);
+    return lines()[0][HEADERS.indexOf('Price*')];
+  };
+  assert.equal(price({ brandId: 'bae-gin', listingPrice: null }), '0.6');
+  assert.equal(price({ brandId: 'bae-gin', listingPrice: 0 }), '0.6');
+  assert.equal(price({ brandId: 'bae-gin', listingPrice: 15 }), '15');
+  assert.equal(price({ brandId: 'bae', listingPrice: null }), '0');
+});
+
 test('a bae-gin plant without a photo gets bae-gin\'s own mystery card', () => {
   const p = (over) => mediaCells({ brandId: 'bae-gin', ...over });
   const card = 'https://app.thebae.live/baegin-mystery-tile.png';

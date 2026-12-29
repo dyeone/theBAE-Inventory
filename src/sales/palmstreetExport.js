@@ -1,5 +1,6 @@
 import { lotTag } from './lotBlock.js';
 import { photosOf, videosOf, ymd } from '../forsale/pools.js';
+import { noPrice } from './lineupPrice.js';
 import { listingNumber } from '../packing/listingNumber.js';
 // Build a Palmstreet CSV — for a single sale event, or for the entire
 // "available" inventory ready to be listed. Both modes share the same
@@ -166,7 +167,7 @@ export function exportPalmstreetCsv(sale, items) {
     return { ok: false, reason: 'No sale lots in this event yet.' };
   }
 
-  const rows = saleItems.map(item => baseRow(item, parseFloat(item.listingPrice) || 0));
+  const rows = saleItems.map(item => baseRow(item, parseFloat(item.listingPrice) || noPrice(item.brandId)));
   const safeName = (sale.name || 'sale').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
   download(toCsv(rows), `palmstreet-${safeName}-${sale.date || 'event'}.csv`);
   return { ok: true, count: saleItems.length };
