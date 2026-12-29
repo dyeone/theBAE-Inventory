@@ -216,6 +216,20 @@ export function PlantSheet({
       )}
     </div>
   );
+  // The other lists it can go to; a website's are an admin's call, both ways.
+  const movesTo = at ? lists.filter((l) => l !== at && (canWebsite || (!l.site && !onSite))) : [];
+  const moves = movesTo.length > 0 && (
+    <div className="grid sm:grid-cols-2 gap-2">
+      {movesTo.map((l) => (
+        <button
+          key={l.id} type="button" disabled={!!poolBusy || liveBusy || !!tabBusy} onClick={() => setPool(l.pool)}
+          className="flex items-center justify-center gap-1.5 py-2.5 rounded-lg border-2 border-gray-200 text-sm font-semibold text-gray-700 active:bg-gray-50 disabled:opacity-50"
+        >
+          {poolBusy === l.pool ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />} Move to {l.label}
+        </button>
+      ))}
+    </div>
+  );
   const websiteBlock = (
     <div>
       <div className="text-xs font-semibold text-gray-600 mb-1">List <span className="font-normal text-gray-500">·</span> <span className="text-gray-900">{at?.label || 'none'}</span>{canWebsite && webTab && <span className="font-normal text-gray-500"> · {webTab.label}</span>}</div>
@@ -230,9 +244,12 @@ export function PlantSheet({
         </dl>
       )}
       {!canWebsite ? (
-        <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
-          {onSite ? `On the ${at.label} list${webTab ? `, in ${webTab.label}` : ''}.` : 'Not on a website list.'} <span className="text-gray-500">Only an admin can {onSite ? 'put it live or take it off' : 'put it on one'}.</span>
-        </p>
+        <div className="space-y-2">
+          <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+            {onSite ? `On the ${at.label} list${webTab ? `, in ${webTab.label}` : ''}.` : 'Not on a website list.'} <span className="text-gray-500">Only an admin can {onSite ? 'put it live or take it off' : 'put it on one'}.</span>
+          </p>
+          {moves}
+        </div>
       ) : (
         <div className="space-y-2">
           {webTab?.sub && <WebsiteTabChoices value={webTab.sub} busy={tabBusy} disabled={!!poolBusy || liveBusy} onPick={pickTab} />}
@@ -246,18 +263,7 @@ export function PlantSheet({
             </button>
           )}
           {badge?.confirm && notYet && <p className="text-xs text-amber-700">{notYet}</p>}
-          {at && (
-            <div className="grid sm:grid-cols-2 gap-2">
-              {lists.filter((l) => l !== at).map((l) => (
-                <button
-                  key={l.id} type="button" disabled={!!poolBusy || liveBusy || !!tabBusy} onClick={() => setPool(l.pool)}
-                  className="flex items-center justify-center gap-1.5 py-2.5 rounded-lg border-2 border-gray-200 text-sm font-semibold text-gray-700 active:bg-gray-50 disabled:opacity-50"
-                >
-                  {poolBusy === l.pool ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />} Move to {l.label}
-                </button>
-              ))}
-            </div>
-          )}
+          {moves}
           {web && isUp(item) && <p className="text-xs text-gray-500">Moving it takes it off {at.label} right away.</p>}
         </div>
       )}
