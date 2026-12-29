@@ -52,8 +52,8 @@ export function FinancialView({ items, sales, sellers, onApplyRefunds }) {
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-            <TrendingUp className="w-5 h-5 text-emerald-600" /> Financials
+          <h2 className="page-title flex items-center gap-2">
+            <TrendingUp className="w-5 h-5 text-emerald-600 lg:hidden" /> Financials
           </h2>
           <p className="text-sm text-gray-500 mt-0.5">
             Revenue, cost, profit, and refunds across sales.
@@ -108,7 +108,7 @@ export function FinancialView({ items, sales, sellers, onApplyRefunds }) {
                 onClick={() => setTab(t.id)}
                 className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium border-b-2 transition active:bg-gray-100 whitespace-nowrap ${
                   tab === t.id
-                    ? 'border-emerald-600 text-emerald-700'
+                    ? 'border-emerald-600 text-emerald-700 lg:border-gray-900 lg:text-gray-900'
                     : 'border-transparent text-gray-600 hover:text-gray-900'
                 }`}
               >

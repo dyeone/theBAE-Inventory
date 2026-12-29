@@ -61,8 +61,8 @@ export function RecentlyDeletedView({ deletedItems, isAdmin, onRestore, onPurge 
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-          <Trash2 className="w-5 h-5 text-amber-600" /> Recently Deleted
+        <h2 className="page-title flex items-center gap-2">
+          <Trash2 className="w-5 h-5 text-amber-600 lg:hidden" /> Recently Deleted
         </h2>
         <p className="text-sm text-gray-500 mt-0.5">
           Deleted items stay here for {RETENTION_DAYS} days before being permanently removed.

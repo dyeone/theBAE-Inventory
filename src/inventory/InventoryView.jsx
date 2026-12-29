@@ -290,8 +290,8 @@ export function InventoryView({ items: filteredItems, allItems, sales, varieties
   return (
     <div className="space-y-4">
       <div className="bg-white rounded-xl border border-gray-200 p-3 space-y-3">
-        <div className="flex flex-col sm:flex-row gap-2">
-          <div className="flex-1 relative">
+        <div className="flex flex-col sm:flex-row lg:flex-wrap gap-2">
+          <div className="flex-1 lg:basis-full xl:basis-64 relative">
             <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -492,7 +492,7 @@ export function InventoryView({ items: filteredItems, allItems, sales, varieties
       </div>
 
       {visibleSelected.length > 0 && (
-        <div className="sticky top-28 z-20 bg-emerald-600 text-white rounded-xl px-3 py-2 flex items-center justify-between shadow-md">
+        <div className="sticky top-28 lg:top-[4.5rem] z-20 bg-emerald-600 text-white rounded-xl px-3 py-2 flex items-center justify-between shadow-md">
           <div className="text-sm font-medium">
             {visibleSelected.length} selected
           </div>
