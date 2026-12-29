@@ -113,9 +113,9 @@ test('the app and the server know the same tabs', () => {
 });
 
 test('the app shows the species and brand the server sends', () => {
-  const sellers = new Map([['s', { id: 's', name: 'Sunny spot' }], ['l', { id: 'l', name: 'Linda' }]]);
+  const sellers = new Map([['s', { id: 's', name: 'Sunny spot' }], ['l', { id: 'l', name: 'Linda' }], ['n', { id: 'n', name: 'Nigel Con' }]]);
   for (const variety of ['Anthurium', ' anthurium', 'Begonia', 'Philodendron', 'Monstera', 'Alocasia', 'Hoya', '', null]) {
-    for (const source of [null, 'Florain', 'Florian', 'Equator', 'BoyGardening', 'Thai order']) for (const sellerId of [null, 's', 'l', 'gone']) {
+    for (const source of [null, 'Florain', 'Florian', 'Equator', 'BoyGardening', 'Thai order']) for (const sellerId of [null, 's', 'l', 'n', 'gone']) {
       for (const websiteTab of [undefined, ...ANTHURIUM_TABS, 'nope']) {
         const i = { variety, source, sellerId, listingDetails: websiteTab ? { websiteTab } : null };
         assert.deepEqual([speciesOf(i), brandOf(i, sellers)], [client.speciesOf(i), client.brandOf(i, sellers)], JSON.stringify(i));

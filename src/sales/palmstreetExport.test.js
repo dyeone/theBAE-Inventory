@@ -1,5 +1,6 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { exportSelectedToPalmstreet, exportPoolToPalmstreet, exportPalmstreetCsv, exportAvailableToPalmstreet, mediaCells, HEADERS } from './palmstreetExport.js';
 
 // The browser's download, caught.
@@ -89,7 +90,17 @@ test('three picture columns: cover first, the video kept', () => {
   assert.deepEqual(p(['1'], []), ['1', '', '']);
   assert.deepEqual(p(['1', '2'], [], { imageUrl: 'pasted' }), ['pasted', '1', '2']);
   assert.match(p([], ['v1.mp4'])[0], /bae-mystery-tile/);
-  assert.deepEqual(p([], ['v1.mp4'], { brandId: 'bae-gin' }), ['v1.mp4', '', '']);
+  assert.deepEqual(p([], ['v1.mp4'], { brandId: 'other' }), ['v1.mp4', '', '']);
+});
+
+test('a bae-gin plant without a photo gets bae-gin\'s own mystery card', () => {
+  const p = (over) => mediaCells({ brandId: 'bae-gin', ...over });
+  const card = 'https://app.thebae.live/baegin-mystery-tile.png';
+  assert.deepEqual(p({}), [card, '', '']);
+  assert.deepEqual(p({ videoUrls: ['v1.mp4'] }), [card, 'v1.mp4', '']);
+  assert.deepEqual(p({ photoUrls: ['1'] }), ['1', '', '']);
+  // The card's file is in public/, under that name.
+  for (const f of ['bae', 'baegin']) assert.ok(existsSync(new URL(`../../public/${f}-mystery-tile.png`, import.meta.url)), f);
 });
 
 test('picture columns: only .mp4 / .mov videos, so a .webm never takes the video spot', () => {
