@@ -50,8 +50,8 @@ function details(item) {
 // lotTag: Palmstreet's title search is a substring match, and a bare "2"
 // matched 12, 20, 21…), then the plant name — so buyers see a clean product
 // name and the operator can call lots by number during the live. The SKU is
-// deliberately NOT in the title; it still travels in the dedicated SKU column
-// (which is what order reconciliation reads). The number is the item's
+// not in the title (it travels in the dedicated SKU column) — except in a
+// bae-gin event's CSV, see buildSkuTitle. The number is the item's
 // lotNumber (its lineup position); items without one (e.g. the whole-inventory
 // export) get just the name. The operator's title override, if set, replaces
 // the name — and if it already starts with this lot's number in any padding,
@@ -65,6 +65,23 @@ export function buildTitle(item) {
   if (lead && parseInt(lead[1], 10) === parseInt(item.lotNumber, 10)) base = base.slice(lead[0].length);
   const t = base ? `${tag} ${base}` : tag;
   return t.length > 80 ? t.slice(0, 80) : t;
+}
+
+// A bae-gin event's title: "012 G-ANT-1234 - Name" (2026-12-29, operator: "add
+// sku to the item title, sku - name"). The lineup number stays in front:
+// Validate Sales, the live monitor and Palmstreet's search go by it. Without
+// the number it is cut at 60 characters, the longest title the live monitor
+// reads (extension/live-monitor.js) — the name loses its end, never the SKU.
+const SKU_TITLE_BRANDS = new Set(['bae-gin']);
+const SKU_TITLE_MAX = 60;
+function buildSkuTitle(item) {
+  const tag = lotTag(item.lotNumber);
+  const plain = buildTitle(item);
+  const name = tag ? plain.slice(tag.length).trim() : plain;
+  const sku = String(item.sku || '').trim();
+  if (!sku || name.toUpperCase().includes(sku.toUpperCase())) return plain;
+  const t = (name ? `${sku} - ${name}` : sku).slice(0, SKU_TITLE_MAX).trim();
+  return tag ? `${tag} ${t}` : t;
 }
 
 // Description: operator override first, else a sentence built from the item.
@@ -167,7 +184,8 @@ export function exportPalmstreetCsv(sale, items) {
     return { ok: false, reason: 'No sale lots in this event yet.' };
   }
 
-  const rows = saleItems.map(item => baseRow(item, parseFloat(item.listingPrice) || noPrice(item.brandId)));
+  const rows = saleItems.map(item => baseRow(item, parseFloat(item.listingPrice) || noPrice(item.brandId),
+    SKU_TITLE_BRANDS.has(item.brandId) ? { title: buildSkuTitle(item) } : {}));
   const safeName = (sale.name || 'sale').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
   download(toCsv(rows), `palmstreet-${safeName}-${sale.date || 'event'}.csv`);
   return { ok: true, count: saleItems.length };

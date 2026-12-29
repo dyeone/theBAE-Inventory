@@ -6,10 +6,12 @@
 // ("Varigated" / "variegated" aside, "offspring" ↔ "offsprings").
 const STOP = new Set(['anthurium', 'the', 'and', 'with', 'for', 'plant', 'var']);
 
-// Significant words of a name or title; a leading lineup number is dropped.
+// Significant words of a name or title; a leading lineup number and any SKU
+// are dropped (the ANT of G-ANT-12 is no word of the name).
 export function nameWords(s) {
   return String(s || '').toLowerCase()
     .replace(/^\s*\d{1,4}\s+/, '')
+    .replace(/\b(?:[a-z]{1,8}-){0,2}[a-z]{2,8}-(?:\d+|[a-z]\d{3})\b/g, ' ')
     .replace(/[’']/g, '')
     .replace(/[^a-z]+/g, ' ')
     .split(' ')
