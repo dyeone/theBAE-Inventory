@@ -301,3 +301,32 @@ test('before migration 0057 nothing is touched, and it says what to run', async 
   await assert.rejects(call({ action: 'pool-set', itemIds: ['1', '4'], pool: 'boygardening', websiteTab: 'equator' }), { status: 409, message: /0057/ });
   assert.deepEqual(db.inventory_items, before);
 });
+
+// ─── Facebook's list (0058) ──────────────────────────────────────────────────
+const with0058 = () => { db.applied_migrations = [{ id: '0058_facebook_list' }]; };
+
+test('a plant moved to Facebook keeps its code and comes off theBAE website; nothing is published', async () => {
+  with0058();
+  const r = await call({ action: 'pool-set', itemIds: ['1', '3', '4'], pool: 'facebook' });
+  assert.deepEqual(r.skipped, []);
+  assert.deepEqual(['1', '3', '4'].map((id) => [row(id).salePool, row(id).saleCode]), [['facebook', 'C8'], ['facebook', 'C5'], ['facebook', 'C6']]);
+  assert.deepEqual([synced, published], [['4'], []]);
+});
+
+test('the CEO runs the Facebook list like Palmstreet, but cannot pull website plants onto it', async () => {
+  with0058();
+  for (const pool of ['facebook', 'palmstreet', 'facebook', null]) {
+    const r = await call({ action: 'pool-set', itemIds: ['3'], pool }, ceo);
+    assert.deepEqual([r.skipped, row('3').salePool], [[], pool]);
+  }
+  const r = await call({ action: 'pool-set', itemIds: ['4'], pool: 'facebook' }, ceo);
+  assert.match(r.skipped[0].reason, /only an admin/);
+  assert.equal(row('4').salePool, 'shopify');
+});
+
+test('Facebook has no Anthurium tabs, and before migration 0058 nothing is touched', async () => {
+  const before = structuredClone(db.inventory_items);
+  await assert.rejects(call({ action: 'pool-set', itemIds: ['1'], pool: 'facebook', websiteTab: 'equator' }), { status: 400 });
+  await assert.rejects(call({ action: 'pool-set', itemIds: ['1', '4'], pool: 'facebook' }), { status: 409, message: /0058/ });
+  assert.deepEqual(db.inventory_items, before);
+});

@@ -77,10 +77,10 @@ alter table inventory_items add column if not exists "salePool" text;
 alter table inventory_items add column if not exists "poolAddedAt" timestamptz;
 alter table inventory_items add column if not exists "videoUrl" text;
 alter table inventory_items add column if not exists "shopify" jsonb;
--- 'boygardening' since 0057.
+-- 'boygardening' since 0057, 'facebook' since 0058.
 alter table inventory_items drop constraint if exists inventory_items_sale_pool_check;
 alter table inventory_items add constraint inventory_items_sale_pool_check
-  check ("salePool" is null or "salePool" in ('palmstreet', 'shopify', 'boygardening'));
+  check ("salePool" is null or "salePool" in ('palmstreet', 'shopify', 'boygardening', 'facebook'));
 create unique index if not exists inventory_items_brand_sale_code
   on inventory_items ("brandId", "saleCode") where "saleCode" is not null;
 create index if not exists inventory_items_brand_sale_pool

@@ -7,6 +7,7 @@ import { canGoLive } from '../sales/liveStatus.js';
 export const IN_POOL = 'palmstreet';            // Palmstreet CSV, sale events
 export const ON_WEBSITE = 'shopify';            // the brand's own website (the Shopify store)
 export const ON_BOYGARDENING = 'boygardening';  // BoyGardening's website (BAE, 0057) — not connected: plants wait there
+export const ON_FACEBOOK = 'facebook';          // posted on Facebook by hand (BAE, 0058)
 export const FOR_SALE_STATUSES = ['available', 'listed', 'acclimated'];
 
 export const isForSale = (i) => !!i && !i.deletedAt && FOR_SALE_STATUSES.includes(i.status) && !i.shipmentBoxId;
@@ -14,13 +15,15 @@ export const onWebsite = (i) => i?.salePool === ON_WEBSITE;
 
 // The lists as the tab shows them (2026-12-27, operator: "edit website to
 // theBAE website, and add a new tab as BoyGardening website … listings can be
-// transferred among" the three). id: the tab; site: it's a website — an
+// transferred among" the three; 2026-12-29: "add a new tab as
+// facebook"). id: the tab; site: it's a website — an
 // admin's call, with the tabs by type of plant.
 const PALMSTREET = { id: 'palmstreet', pool: IN_POOL, label: 'Palmstreet', site: false };
 const BAE_LISTS = [
   PALMSTREET,
   { id: 'website', pool: ON_WEBSITE, label: 'theBAE Website', site: true },
   { id: 'boygardening', pool: ON_BOYGARDENING, label: 'BoyGardening Website', site: true },
+  { id: 'facebook', pool: ON_FACEBOOK, label: 'Facebook', site: false },
 ];
 const OTHER_LISTS = [PALMSTREET, { id: 'website', pool: ON_WEBSITE, label: 'Website', site: true }];
 export const listsFor = (isBae) => (isBae ? BAE_LISTS : OTHER_LISTS);
@@ -125,8 +128,8 @@ export function shopifyBadge(item, pausedSaleIds, connected) {
   return { tone: 'wait', label: 'Not live', detail: 'Buyers can\'t see it until it\'s confirmed', confirm: true };
 }
 
-// The same for whichever list the plant is on; null = Palmstreet, which has no
-// listing to follow.
+// The same for whichever list the plant is on; null = Palmstreet or Facebook,
+// which have no listing to follow.
 export function listBadge(item, pausedSaleIds, connected) {
   if (onWebsite(item)) return shopifyBadge(item, pausedSaleIds, connected);
   if (item?.salePool === ON_BOYGARDENING) return { tone: 'wait', label: 'Not live', detail: 'BoyGardening\'s website isn\'t connected yet — it waits here' };
@@ -193,10 +196,10 @@ export const isUnsoldInEvent = (i) => canGoLive(i.status) && !i.shipmentBoxId &&
 
 export function facebookPost(sale, items) {
   const lines = [...items]
-    .sort((a, b) => String(a.saleCode || '').localeCompare(String(b.saleCode || '')))
+    .sort((a, b) => String(a.saleCode || '').localeCompare(String(b.saleCode || ''), undefined, { numeric: true }))
     .map((i) => {
       const name = (i.listingDetails?.title || i.name || '').trim();
-      return `${i.saleCode ? `${i.saleCode} · ` : ''}${name} — ${money(i.listingPrice)}`;
+      return `${i.saleCode ? `${i.saleCode} · ` : ''}${name}${priced(i) ? ` — ${money(i.listingPrice)}` : ''}`;
     });
   return [`${sale.name}`, '', ...lines, '', 'Comment the code to claim. Each plant is one of a kind — you get the exact plant pictured.'].join('\n');
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { listBadge, listOf, listsFor, shopifyBadge } from './pools.js';
+import { facebookPost, listBadge, listOf, listsFor, shopifyBadge } from './pools.js';
 import { publishAll, pushAllQuestion } from './publish.js';
 
 const up = { productId: 'p', status: 'ACTIVE', qty: 1, price: '40.00', photoUrls: ['a'], publishedTo: ['x'] };
@@ -44,8 +44,9 @@ test('progress counts the plants that are live so far', async () => {
   assert.deepEqual(seen, [1, 2, 3]);
 });
 
-test('BAE has two websites, other brands one, and a plant is on exactly one list', () => {
-  assert.deepEqual(listsFor(true).map((l) => l.label), ['Palmstreet', 'theBAE Website', 'BoyGardening Website']);
+test('BAE has two websites and Facebook, other brands one website, and a plant is on exactly one list', () => {
+  assert.deepEqual(listsFor(true).map((l) => l.label), ['Palmstreet', 'theBAE Website', 'BoyGardening Website', 'Facebook']);
+  assert.deepEqual(listsFor(true).filter((l) => l.site).map((l) => l.id), ['website', 'boygardening']);
   assert.deepEqual(listsFor(false).map((l) => l.label), ['Palmstreet', 'Website']);
   for (const l of listsFor(true)) assert.equal(listOf({ salePool: l.pool }, listsFor(true)), l);
   assert.equal(listOf({ salePool: null }, listsFor(true)), null);
@@ -54,6 +55,15 @@ test('BAE has two websites, other brands one, and a plant is on exactly one list
 test('a BoyGardening plant is never offered to go live, even with a theBAE listing from before', () => {
   const b = listBadge(plant({ salePool: 'boygardening', shopify: up }), new Set(), true);
   assert.deepEqual([b.label, !!b.confirm], ['Not live', false]);
-  assert.equal(listBadge(plant({ salePool: 'palmstreet' }), new Set(), true), null);
+  for (const salePool of ['palmstreet', 'facebook']) assert.equal(listBadge(plant({ salePool, shopify: up }), new Set(), true), null);
   assert.equal(listBadge(plant({ shopify: up }), new Set(), true).label, 'Live');
+});
+
+test('the Facebook post: in code order, the listing name, and no dash where there is no price', () => {
+  const text = facebookPost({ name: 'Plants for sale' }, [
+    { saleCode: 'C10', name: 'Ten', listingPrice: 25 },
+    { saleCode: 'C2', name: 'Two', listingPrice: 12.5, listingDetails: { title: 'Red Queen' } },
+    { saleCode: 'C3', name: 'Three', listingPrice: null },
+  ]);
+  assert.deepEqual(text.split('\n').slice(0, 5), ['Plants for sale', '', 'C2 · Red Queen — $12.50', 'C3 · Three', 'C10 · Ten — $25']);
 });
