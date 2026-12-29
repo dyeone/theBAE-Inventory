@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { api, setAuthUserId, setAuthBrandId } from './api.js';
 import { AuthContext } from './AuthContext.js';
-import { userBrands, resolveActiveBrand, brandLogo, brandName } from './brands.js';
+import { userBrands, resolveActiveBrand, brandName, COMPANY_NAME, COMPANY_LOGO } from './brands.js';
 import { rolesOf, primaryRole, rolesLabel } from './roles.js';
 import { newTaskId } from './tasks/taskHelpers.js';
 
@@ -188,9 +188,9 @@ export default function InventoryApp() {
   // Theme the whole document by the active brand. emerald-* classes resolve to
   // the brand palette via [data-brand] (see tailwind.config.js + index.css), so
   // setting this on <html> re-themes everything, portaled modals included.
-  // bae-gin is the default palette, so fall back to it when signed out.
+  // Signed out: BAE's red, to go with the logo on the sign-in page.
   useEffect(() => {
-    document.documentElement.setAttribute('data-brand', activeBrand || 'bae-gin');
+    document.documentElement.setAttribute('data-brand', activeBrand || 'bae');
   }, [activeBrand]);
 
   const login = (user) => {
@@ -1097,7 +1097,7 @@ function StaffOrAdminInventory() {
   return (
     <div className="min-h-screen bg-gray-50 lg:bg-white lg:pl-64 print:pl-0">
       <Sidebar
-        logo={brandLogo(activeBrand)} title="3babes" tabs={tabs} activeTab={activeTab} onSelect={setActiveTab}
+        logo={COMPANY_LOGO} title={COMPANY_NAME} tabs={tabs} activeTab={activeTab} onSelect={setActiveTab}
         switcher={<BrandSwitcher brands={brands} activeBrand={activeBrand} onSwitch={switchBrand} />}
       />
       <header className="bg-white border-b border-gray-200 sticky top-0 z-30 pt-safe">
@@ -1108,8 +1108,8 @@ function StaffOrAdminInventory() {
             <span className="font-medium text-gray-900">{current.label}</span>
           </div>
           <div className="flex lg:hidden items-center gap-2.5">
-            <img src={brandLogo(activeBrand)} alt={brandName(activeBrand)} className="h-9 w-auto rounded-lg" />
-            <h1 className="text-lg font-semibold text-gray-900 hidden sm:block">3babes</h1>
+            <img src={COMPANY_LOGO} alt={COMPANY_NAME} className="h-9 w-auto rounded-lg" />
+            <h1 className="text-lg font-semibold text-gray-900 whitespace-nowrap hidden md:block">{COMPANY_NAME}</h1>
             <BrandSwitcher brands={brands} activeBrand={activeBrand} onSwitch={switchBrand} />
           </div>
           <div className="flex items-center gap-2">
