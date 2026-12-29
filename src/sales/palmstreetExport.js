@@ -91,11 +91,12 @@ function variationCells(item) {
 
 // Items without an assigned photo fall back to their brand's default tile so
 // no listing ever uploads imageless. Keyed by brandId because the art is
-// branded (BAE's "??? PLANT · MYSTERY" card); a brand without a tile keeps
+// branded ("??? PLANT · MYSTERY", red for BAE, neon for bae-gin); a brand without a tile keeps
 // the empty cell. The file ships in this app's public/ folder — a stable
 // public URL, no signed-URL expiry to rot inside an exported CSV.
 const DEFAULT_IMAGE_BY_BRAND = {
   bae: 'https://app.thebae.live/bae-mystery-tile.png',
+  'bae-gin': 'https://app.thebae.live/baegin-mystery-tile.png',
 };
 
 // The template's three picture columns (Palmstreet's "sample importer"
