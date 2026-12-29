@@ -133,8 +133,8 @@ export function AcclimationView({ items, acclimatedRate, onStatusChange, onItems
     <div className="space-y-4">
       <div className="flex items-center gap-2 flex-wrap">
         <div className="flex items-center gap-2">
-          <Sprout className="w-6 h-6 text-fuchsia-700" />
-          <h2 className="text-lg font-semibold text-gray-900">Acclimation</h2>
+          <Sprout className="w-6 h-6 text-fuchsia-700 lg:hidden" />
+          <h2 className="page-title">Acclimation</h2>
           <span className="text-sm text-gray-500">{all.length} plant{all.length === 1 ? '' : 's'} in acclimation</span>
         </div>
         <div className="ml-auto flex items-center gap-2 flex-wrap">

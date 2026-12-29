@@ -976,8 +976,8 @@ export function PackingView({
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-          <Package className="w-5 h-5 text-emerald-600" /> Shipping
+        <h2 className="page-title flex items-center gap-2">
+          <Package className="w-5 h-5 text-emerald-600 lg:hidden" /> Shipping
         </h2>
         <div className="min-w-0 flex items-center gap-2 flex-wrap">
           {onSyncShopify && (
@@ -1178,7 +1178,7 @@ export function PackingView({
               onClick={() => setSubTab(tab.value)}
               className={`flex items-center gap-1.5 px-3 py-2 -mb-px border-b-2 text-sm whitespace-nowrap transition ${
                 active
-                  ? 'border-emerald-600 text-emerald-700 font-medium'
+                  ? 'border-emerald-600 text-emerald-700 font-medium lg:border-gray-900 lg:text-gray-900'
                   : 'border-transparent text-gray-500 hover:text-gray-800'
               }`}
             >
@@ -2681,9 +2681,10 @@ function BoxRow({
       >
         {/* Row 1 — identity. Optional select checkbox + carrier badge +
             box code on the left, opened-time + item-count + chevron on
-            the right. Single line, never wraps; sale info moves to row
-            2 below. */}
-        <div className="flex items-center gap-2">
+            the right. Single line; on a small laptop (sidebar beside it) it
+            may wrap rather than run out of the card. Sale info moves to
+            row 2 below. */}
+        <div className="flex lg:flex-wrap items-center gap-2 lg:gap-y-1">
           {onToggleSelected && (
             <input
               type="checkbox"

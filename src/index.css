@@ -65,6 +65,10 @@
     @apply border-emerald-600;
     box-shadow: 0 0 0 3px rgb(var(--brand-600) / 0.1);
   }
+  /* A page's name: large in the computer layout (1024 px up, ui/Sidebar.jsx). */
+  .page-title {
+    @apply text-lg font-semibold text-gray-900 lg:text-[26px] lg:leading-8 lg:tracking-tight;
+  }
 }
 
 /* Expose iPhone safe-area insets as utility paddings. Used by the sticky

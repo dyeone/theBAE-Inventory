@@ -98,7 +98,7 @@ export function UsersView({ currentUser, setConfirmDialog, showToast }) {
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-gray-900">User Management</h2>
+          <h2 className="page-title">User Management</h2>
           <p className="text-xs text-gray-500 mt-0.5">{users.length} {users.length === 1 ? 'user' : 'users'} total</p>
         </div>
         <button onClick={() => setShowAddUser(true)} className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm rounded-lg self-start sm:self-auto">

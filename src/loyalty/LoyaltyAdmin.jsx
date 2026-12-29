@@ -188,10 +188,10 @@ export function LoyaltyAdmin({ showToast }) {
   const fulfilled = redemptions.filter(r => r.status !== 'pending');
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="max-w-3xl mx-auto lg:mx-0 space-y-6">
       <div className="flex items-center gap-2">
-        <Award className="w-5 h-5 text-red-600" />
-        <h2 className="text-lg font-semibold text-gray-900">BAE Badges — loyalty program</h2>
+        <Award className="w-5 h-5 text-red-600 lg:hidden" />
+        <h2 className="page-title">BAE Badges — loyalty program</h2>
         {section === 'program' && (
           <button
             onClick={() => { setRefreshing(true); load(); }}

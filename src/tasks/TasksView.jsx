@@ -38,7 +38,7 @@ export function TasksView({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900">Calendar &amp; Tasks</h2>
+          <h2 className="page-title">Calendar &amp; Tasks</h2>
           <p className="text-xs text-gray-500 mt-0.5">
             {counts.open} open{counts.overdue > 0 ? ` · ${counts.overdue} overdue` : ''} · only you can see these
           </p>

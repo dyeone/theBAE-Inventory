@@ -74,11 +74,11 @@ export function SalesView({
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-gray-900">Sale Events</h2>
+        <div className="lg:flex-1 lg:min-w-[14rem]">
+          <h2 className="page-title">Sale Events</h2>
           <p className="text-sm text-gray-500 mt-0.5">From lineup to packed boxes — track each event end-to-end</p>
         </div>
-        <div className="flex flex-wrap gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap lg:justify-end gap-2 self-start sm:self-auto">
           {onStartLiveScan && (
             <button
               onClick={onStartLiveScan}
@@ -177,7 +177,7 @@ export function SalesView({
           </p>
         </div>
       ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
           {visible.map(sale => (
             <SaleCard
               key={sale.id}

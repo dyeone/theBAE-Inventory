@@ -629,10 +629,10 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900">For Sale</h2>
+          <h2 className="page-title">For Sale</h2>
           <p className="text-xs text-gray-500 hidden sm:block">{subtitle}</p>
         </div>
-        <div className={`${lists.length > 2 ? 'grid grid-cols-2' : 'flex'} sm:flex w-full sm:w-auto rounded-xl bg-gray-100 p-1`} role="tablist">
+        <div className={`${lists.length > 2 ? 'grid grid-cols-2' : 'flex'} sm:flex w-full sm:w-auto rounded-xl bg-gray-100 p-1 lg:w-full lg:gap-6 lg:rounded-none lg:bg-transparent lg:p-0 lg:border-b lg:border-gray-200 lg:overflow-x-auto lg:overflow-y-hidden`} role="tablist">
           {[
             ...lists.map((l) => ({ id: l.id, label: l.label, icon: l.site ? Globe : l.id === 'facebook' ? Megaphone : LayoutGrid, n: countOf(l) })),
             { id: 'calendar', label: 'Calendar', icon: CalendarDays },
@@ -641,9 +641,9 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
             return (
               <button
                 key={t.id} type="button" role="tab" aria-selected={view === t.id} onClick={() => setView(t.id)}
-                className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap ${lists.length > 2 && t.id === 'calendar' ? 'col-span-2' : ''} ${view === t.id ? 'bg-white shadow text-gray-900' : 'text-gray-500'}`}
+                className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap ${lists.length > 2 && t.id === 'calendar' ? 'col-span-2' : ''} lg:px-0 lg:pt-1 lg:pb-2.5 lg:rounded-none lg:bg-transparent lg:shadow-none lg:border-b-2 ${view === t.id ? 'bg-white shadow text-gray-900 lg:border-gray-900' : 'text-gray-500 lg:border-transparent lg:hover:text-gray-900'}`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${lists.length > 2 ? 'hidden sm:block' : ''}`} /> {t.label}
+                <Icon className={`w-4 h-4 shrink-0 ${lists.length > 2 ? 'hidden sm:block lg:hidden xl:block' : ''}`} /> {t.label}
                 {t.n != null && <span className={`text-xs tabular-nums ${view === t.id ? 'text-gray-500' : 'text-gray-400'}`}>{t.n}</span>}
               </button>
             );
@@ -899,7 +899,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
           </div>
 
           {selecting && (
-            <div className="sticky top-16 sm:top-28 z-20 bg-gray-900 text-white rounded-xl px-3 py-2 shadow-md space-y-2">
+            <div className="sticky top-16 sm:top-28 lg:top-[4.5rem] z-20 bg-gray-900 text-white rounded-xl px-3 py-2 shadow-md space-y-2">
               <div className="flex items-center gap-2 text-sm">
                 <span className="font-semibold">{picked.length ? `${picked.length} selected` : 'Tap plants to select them'}</span>
                 <span className="flex-1" />

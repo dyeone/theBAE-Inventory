@@ -23,8 +23,8 @@ export function CareCalendarView({ calendars, onSave, onDelete, onToggleTask, is
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-            <Leaf className="w-5 h-5 text-emerald-600" /> Plant Care
+          <h2 className="page-title flex items-center gap-2">
+            <Leaf className="w-5 h-5 text-emerald-600 lg:hidden" /> Plant Care
           </h2>
           <p className="text-xs text-gray-500 mt-0.5">
             Shared care schedules — everyone sees the same plan and can check work off.

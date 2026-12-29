@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef, useContext, useCallback, useDefer
 import {
   Plus, Upload, Trash2, TrendingUp, Archive, Calendar, CalendarDays, Leaf,
   Layers, Users, LogOut, Shield, User, Key, Check, Printer, Package, PackageOpen, LineChart, Truck, ShoppingCart,
-  MoreHorizontal, X as XIcon, RotateCcw, Globe, Film, Award, Clock, Sprout, Store,
+  MoreHorizontal, X as XIcon, RotateCcw, Globe, Film, Award, Clock, Sprout, Store, ChevronRight,
 } from 'lucide-react';
 import { api, setAuthUserId, setAuthBrandId } from './api.js';
 import { AuthContext } from './AuthContext.js';
@@ -18,6 +18,7 @@ import { AuthScreen } from './auth/AuthScreen.jsx';
 import { DEFAULT_ITEM_TYPE } from './constants.js';
 import { Dashboard } from './dashboard/Dashboard.jsx';
 import { ConfirmDialog } from './ui/ConfirmDialog.jsx';
+import { Sidebar } from './ui/Sidebar.jsx';
 import { exportPalmstreetCsv, exportAvailableToPalmstreet } from './sales/palmstreetExport.js';
 import { applyLineup } from './sales/lineupPrice.js';
 // Eager too: the #follower-board hash route renders before any Suspense
@@ -1050,41 +1051,63 @@ function StaffOrAdminInventory() {
     return updateItem(id, updates);
   };
 
+  // section: where the tab sits in the computer sidebar (ui/Sidebar.jsx).
   const tabs = [
-    { id: 'dashboard', label: 'Dashboard', icon: TrendingUp },
-    { id: 'inventory', label: 'Inventory', icon: Archive },
-    { id: 'acclimation', label: 'Acclimation', icon: Sprout },
-    { id: 'sales', label: 'Sale', icon: Calendar },
-    { id: 'forsale', label: 'For Sale', icon: Store },
-    { id: 'packing', label: 'Shipping', icon: Package },
-    { id: 'calendar', label: 'Calendar', icon: CalendarDays },
-    { id: 'plantcare', label: 'Plant Care', icon: Leaf },
-    { id: 'purchasing', label: 'Purchase', icon: ShoppingCart },
-    { id: 'wholesale', label: 'Wholesale', icon: PackageOpen },
-    { id: 'financial', label: 'Financial', icon: LineChart },
+    { id: 'dashboard', section: 'top', label: 'Dashboard', icon: TrendingUp },
+    { id: 'inventory', section: 'Plants', label: 'Inventory', icon: Archive },
+    { id: 'acclimation', section: 'Plants', label: 'Acclimation', icon: Sprout },
+    { id: 'sales', section: 'Sales', label: 'Sale', icon: Calendar },
+    { id: 'forsale', section: 'Sales', label: 'For Sale', icon: Store },
+    { id: 'packing', section: 'Sales', label: 'Shipping', icon: Package },
+    { id: 'calendar', section: 'top', label: 'Calendar', icon: CalendarDays },
+    { id: 'plantcare', section: 'Plants', label: 'Plant Care', icon: Leaf },
+    { id: 'purchasing', section: 'Buying', label: 'Purchase', icon: ShoppingCart },
+    { id: 'wholesale', section: 'Buying', label: 'Wholesale', icon: PackageOpen },
+    { id: 'financial', section: 'top', label: 'Financial', icon: LineChart },
     {
-      id: 'trash', label: 'Recently Deleted', icon: Trash2,
+      id: 'trash', section: 'Plants', label: 'Recently Deleted', icon: Trash2,
       badge: deletedItems.length > 0 ? deletedItems.length : null,
     },
   ];
   // BAE-only landing-page CMS — admins editing the public BAE landing site.
-  if (isAdmin && activeBrand === 'bae') tabs.push({ id: 'bae-landing', label: 'Landing', icon: Globe });
+  if (isAdmin && activeBrand === 'bae') tabs.push({ id: 'bae-landing', section: 'Marketing', label: 'Landing', icon: Globe });
   // BAE-only loyalty program admin — punch-card config + reward fulfillment
   // for the customer BAE Badges app (see migration 0034).
-  if (isAdmin && activeBrand === 'bae') tabs.push({ id: 'bae-loyalty', label: 'Loyalty', icon: Award });
+  if (isAdmin && activeBrand === 'bae') tabs.push({ id: 'bae-loyalty', section: 'Marketing', label: 'Loyalty', icon: Award });
   // BAE-only video tools hub (Marquee Studio + future live-sales video tools).
-  if (activeBrand === 'bae') tabs.push({ id: 'bae-video', label: 'Video', icon: Film });
+  if (activeBrand === 'bae') tabs.push({ id: 'bae-video', section: 'Marketing', label: 'Video', icon: Film });
   // Shift schedule — the team's weekly availability + the admin's plan.
-  if (isAdmin) tabs.push({ id: 'schedule', label: 'Schedule', icon: Clock });
-  if (isAdmin) tabs.push({ id: 'users', label: 'Users', icon: Users });
+  if (isAdmin) tabs.push({ id: 'schedule', section: 'Team', label: 'Schedule', icon: Clock });
+  if (isAdmin) tabs.push({ id: 'users', section: 'Team', label: 'Users', icon: Users });
   // The CEO sees only these two.
   if (isCeo) tabs.splice(0, tabs.length, ...tabs.filter((t) => CEO_TABS.includes(t.id)));
 
+  const current = tabs.find((t) => t.id === activeTab) || tabs[0];
+  // Pages without a heading of their own get one here on a computer.
+  const pageIntro = {
+    dashboard: new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+    inventory: 'Every plant and TC, by species',
+    purchasing: 'Plant catalog: varieties and species',
+    wholesale: 'Supplier orders, from the list to receiving',
+    schedule: 'Shifts for streamers and packers',
+    'bae-landing': 'The public BAE landing page',
+    'bae-video': 'Video tools for live sales',
+  }[activeTab];
+
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 lg:bg-white lg:pl-64 print:pl-0">
+      <Sidebar
+        logo={brandLogo(activeBrand)} title="3babes" tabs={tabs} activeTab={activeTab} onSelect={setActiveTab}
+        switcher={<BrandSwitcher brands={brands} activeBrand={activeBrand} onSwitch={switchBrand} />}
+      />
       <header className="bg-white border-b border-gray-200 sticky top-0 z-30 pt-safe">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
+        <div className="max-w-7xl lg:max-w-none mx-auto px-4 lg:px-7 py-3 flex items-center justify-between">
+          <div className="hidden lg:flex items-center gap-2 text-[15px]">
+            <span className="text-gray-500">{current.section === 'top' ? brandName(activeBrand) : current.section}</span>
+            <ChevronRight className="w-4 h-4 text-gray-300" />
+            <span className="font-medium text-gray-900">{current.label}</span>
+          </div>
+          <div className="flex lg:hidden items-center gap-2.5">
             <img src={brandLogo(activeBrand)} alt={brandName(activeBrand)} className="h-9 w-auto rounded-lg" />
             <h1 className="text-lg font-semibold text-gray-900 hidden sm:block">3babes</h1>
             <BrandSwitcher brands={brands} activeBrand={activeBrand} onSwitch={switchBrand} />
@@ -1149,7 +1172,7 @@ function StaffOrAdminInventory() {
             </div>
           </div>
         </div>
-        <div className="hidden sm:flex max-w-7xl mx-auto px-4 gap-1 overflow-x-auto">
+        <div className="hidden sm:flex lg:hidden max-w-7xl mx-auto px-4 gap-1 overflow-x-auto">
           {tabs.map(tab => {
             const Icon = tab.icon;
             return (
@@ -1291,7 +1314,13 @@ function StaffOrAdminInventory() {
         );
       })()}
 
-      <main className="max-w-7xl mx-auto px-4 pt-4 pb-24 sm:py-6">
+      <main className="max-w-7xl lg:max-w-[1600px] mx-auto lg:mx-0 px-4 lg:px-7 pt-4 pb-24 sm:py-6">
+        {pageIntro && (
+          <div className="hidden lg:block mb-5">
+            <h2 className="page-title">{current.label}</h2>
+            <p className="text-sm text-gray-500 mt-0.5">{pageIntro}</p>
+          </div>
+        )}
         <Suspense fallback={<LazyFallback />}>
         {activeTab === 'dashboard' && (
           <Dashboard
