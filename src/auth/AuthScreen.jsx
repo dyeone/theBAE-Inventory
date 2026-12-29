@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { AlertCircle, Lock, UserPlus, Eye, EyeOff } from 'lucide-react';
 import { api } from '../api.js';
 import { Field } from '../ui/Field.jsx';
+import { COMPANY_NAME, COMPANY_LOGO } from '../brands.js';
 
 export function AuthScreen({ onLogin }) {
   const [mode, setMode] = useState('login');
@@ -72,11 +73,12 @@ export function AuthScreen({ onLogin }) {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-emerald-50 to-sky-50 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-gradient-to-br from-emerald-50 to-gray-100 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
-        <div className="bg-[#f4fdb7] px-6 py-6">
-          <img src="/logo-baegin.png" alt="bae-gin" className="h-16 w-auto mx-auto block mb-3" />
-          <p className="text-center text-sm text-[#2d3f5e]">
+        <div className="px-6 pt-8 pb-2">
+          <img src={COMPANY_LOGO} alt="" className="h-16 w-auto rounded-2xl mx-auto block mb-3" />
+          <h1 className="text-center text-xl font-semibold tracking-tight text-gray-900">{COMPANY_NAME}</h1>
+          <p className="text-center text-sm text-gray-500 mt-0.5">
             {mode === 'register'
               ? (hasAnyUsers === false ? 'Create the first admin account' : 'Register a new staff account')
               : 'Sign in to continue'}

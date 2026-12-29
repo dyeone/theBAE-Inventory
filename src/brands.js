@@ -7,7 +7,10 @@
 // archived in the database (brands row + brandId data kept) but it's gone from
 // this map and from every user's brandIds, so it no longer appears in the app.
 
-export const COMPANY_NAME = '3babes';
+// The app's own name and logo, the same for every brand (operator 2026-12-29):
+// sign-in page, sidebar, tablet and phone top bar; index.html has them too.
+export const COMPANY_NAME = 'theBAE operation';
+export const COMPANY_LOGO = '/logo-bae.png';
 
 export const BRANDS = {
   'bae-gin': { name: 'bae-gin', accent: '#DDFF00', logo: '/logo-baegin.png' }, // neon chartreuse (logo)
@@ -22,11 +25,6 @@ export function brandName(id) {
 
 export function brandAccent(id) {
   return BRANDS[id]?.accent || '#DDFF00';
-}
-
-// Header logo (served from public/), per brand. Falls back to the bae-gin logo.
-export function brandLogo(id) {
-  return BRANDS[id]?.logo || '/logo-baegin.png';
 }
 
 // Resolve the list of brands a user can access into [{ id, name, accent }],
