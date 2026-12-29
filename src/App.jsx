@@ -19,6 +19,7 @@ import { DEFAULT_ITEM_TYPE } from './constants.js';
 import { Dashboard } from './dashboard/Dashboard.jsx';
 import { ConfirmDialog } from './ui/ConfirmDialog.jsx';
 import { exportPalmstreetCsv, exportAvailableToPalmstreet } from './sales/palmstreetExport.js';
+import { applyLineup } from './sales/lineupPrice.js';
 // Eager too: the #follower-board hash route renders before any Suspense
 // boundary exists, and the audience board is tiny.
 import { FollowerBoard } from './sales/FollowerBoard.jsx';
@@ -2028,16 +2029,9 @@ function StaffOrAdminInventory() {
         <LineupBuilder
           sale={lineupSale}
           items={items}
+          species={species}
           onSave={(updates) => {
-            const updateMap = new Map(updates.map(u => [u.id, u]));
-            const newItems = items.map(i => {
-              if (updateMap.has(i.id)) {
-                const u = updateMap.get(i.id);
-                return { ...i, saleId: u.saleId, lotNumber: u.lotNumber, lotKind: u.lotKind };
-              }
-              return i;
-            });
-            saveItems(newItems);
+            saveItems(applyLineup(items, updates));
             showToast(`Lineup saved for ${lineupSale.name}`);
             setShowLineupBuilder(false);
             setLineupSale(null);

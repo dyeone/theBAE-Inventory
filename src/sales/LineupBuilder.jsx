@@ -8,8 +8,31 @@ import { saleWeek, blockStart, blockEnd } from './lotBlock.js';
 import { PRICE_BUCKETS } from '../constants.js';
 import { canGoLive } from './liveStatus.js';
 import { stampStaged } from './lineupOrder.js';
+import { lineupPrice } from './lineupPrice.js';
+import { useMarket } from '../market/useMarket.js';
+import { MARKET_SOURCE, formatRange } from '../market/pwbMarket.js';
 
-export function LineupBuilder({ sale, items, onSave, onClose }) {
+export function LineupBuilder({ sale, items, species, onSave, onClose }) {
+  // bae-gin: every plant's price is the consultants', else Plants Without
+  // Borders' (lineupPrice.js), and Save puts it on the plants picked. Other
+  // brands, and plants already sold: the plant's own price.
+  const { enabled: priced, loaded: marketLoaded, lookup } = useMarket();
+  const prices = useMemo(() => {
+    const listPrice = new Map((species || []).map(s => [s.id, s.idealSellingPrice]));
+    const seen = new Map();   // many plants share a name: look each up once
+    const marketOf = (i) => {
+      const key = `${i.variety}|${i.name}`;
+      if (!seen.has(key)) seen.set(key, lookup(i.variety, i.name));
+      return seen.get(key);
+    };
+    return new Map(items.map(i => {
+      if (!priced || !canGoLive(i.status)) return [i.id, { price: parseFloat(i.listingPrice) || 0, from: 'own' }];
+      const market = marketOf(i);
+      return [i.id, { ...lineupPrice(i, { recommended: listPrice.get(i.speciesId), market, inLineup: i.saleId === sale.id }), market }];
+    }));
+  }, [items, species, priced, lookup, sale.id]);
+  const priceOf = (id) => prices.get(id)?.price || 0;
+
   // The lot week whose 200-number block this sale's numbers belong in.
   const week = saleWeek(sale);
   // Per-selected-item state: { lotNumber, kind: 'sale'|'giveaway' }.
@@ -176,13 +199,7 @@ export function LineupBuilder({ sale, items, onSave, onClose }) {
         return;
       }
     }
-    const sorted = saleEntries.map(([id]) => id).sort((a, b) => {
-      const ia = eligible.find(i => i.id === a);
-      const ib = eligible.find(i => i.id === b);
-      const pa = parseFloat(ia?.listingPrice) || 0;
-      const pb = parseFloat(ib?.listingPrice) || 0;
-      return pa - pb;
-    });
+    const sorted = saleEntries.map(([id]) => id).sort((a, b) => priceOf(a) - priceOf(b));
     setSelected(prev => {
       const next = { ...prev };
       sorted.forEach((id, idx) => {
@@ -246,6 +263,9 @@ export function LineupBuilder({ sale, items, onSave, onClose }) {
         lotNumber: meta.kind === 'giveaway' ? null : (meta.lotNumber || null),
         lotKind: meta.kind,
       };
+      // The price on screen is the one it's listed at.
+      const p = prices.get(id);
+      if (priced && meta.kind !== 'giveaway' && p?.price && p.from !== 'own') row.listingPrice = p.price;
       if (inSale.has(id)) updates.push(row); else joining.push(row);
     });
     updates.push(...stampStaged(joining));
@@ -285,8 +305,8 @@ export function LineupBuilder({ sale, items, onSave, onClose }) {
     if (groupBy === 'price') {
       PRICE_BUCKETS.forEach(b => { groups[b.label] = []; order.push(b.label); });
       filtered.forEach(item => {
-        const price = parseFloat(item.listingPrice);
-        if (!price || isNaN(price)) {
+        const price = prices.get(item.id)?.price;
+        if (!price) {
           groups['No price set'].push(item);
           return;
         }
@@ -311,15 +331,14 @@ export function LineupBuilder({ sale, items, onSave, onClose }) {
     }
 
     return { groups, order: order.filter(k => groups[k]?.length > 0) };
-  }, [filtered, groupBy]);
+  }, [filtered, groupBy, prices]);
 
   const selectedCount = Object.keys(selected).length;
   const giveawayCount = Object.values(selected).filter(s => s.kind === 'giveaway').length;
   const saleCount = selectedCount - giveawayCount;
   const selectedValue = Object.entries(selected).reduce((sum, [id, meta]) => {
     if (meta.kind === 'giveaway') return sum;
-    const item = eligible.find(i => i.id === id);
-    return sum + (parseFloat(item?.listingPrice) || 0);
+    return sum + priceOf(id);
   }, 0);
 
   return (
@@ -462,7 +481,7 @@ export function LineupBuilder({ sale, items, onSave, onClose }) {
                 const allSelected = ids.every(id => selected[id]);
                 const someSelected = ids.some(id => selected[id]);
                 const isCollapsed = collapsed[groupKey];
-                const groupValue = groupItems.reduce((s, i) => s + (parseFloat(i.listingPrice) || 0), 0);
+                const groupValue = groupItems.reduce((s, i) => s + priceOf(i.id), 0);
 
                 return (
                   <div key={groupKey} className="bg-white border border-gray-200 rounded-lg overflow-hidden">
@@ -525,9 +544,7 @@ export function LineupBuilder({ sale, items, onSave, onClose }) {
                                 </div>
                                 <div className="text-xs text-gray-500 font-mono mt-0.5">{item.sku}</div>
                               </div>
-                              <div className="text-sm sm:text-base font-medium text-gray-900 w-16 text-right flex-shrink-0">
-                                {item.listingPrice ? `$${parseFloat(item.listingPrice).toFixed(0)}` : '—'}
-                              </div>
+                              <PriceCell p={prices.get(item.id)} label={priced} loading={priced && !marketLoaded} />
                               {isSelected && activeTab === 'sale' && (
                                 <input
                                   type="text"
@@ -575,6 +592,20 @@ export function LineupBuilder({ sale, items, onSave, onClose }) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+// A plant's price, and under it (label) whose it is.
+function PriceCell({ p, label, loading }) {
+  let note = null;
+  if (label && p?.from === 'recommended') note = <span className="text-emerald-700">Recommended</span>;
+  else if (label && p?.from === 'market') note = <span className="text-sky-700" title={`${MARKET_SOURCE.name}: ${p.market.title}`}>PWB <span className="block sm:inline">{formatRange(p.market.lo, p.market.hi)}</span></span>;
+  else if (label && loading && !p?.price) note = 'checking…';
+  return (
+    <div className={`text-right flex-shrink-0 ${label ? 'min-w-16' : 'w-16'}`}>
+      <div className="text-sm sm:text-base font-medium text-gray-900">{p?.price ? `$${p.price.toFixed(0)}` : '—'}</div>
+      {note && <div className="text-[11px] leading-tight whitespace-nowrap text-gray-400">{note}</div>}
     </div>
   );
 }
