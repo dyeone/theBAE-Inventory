@@ -107,7 +107,7 @@ export function MerchSheet({ product: given, isAdmin, connected, showToast, onSa
   };
 
   const badge = product && badgeOf(product);
-  const canLive = isAdmin && connected && (!live || dirty || product.state === 'changed');
+  const canLive = isAdmin && connected && (!live || dirty || product.state === 'changed' || product.error);
 
   return (
     <Modal title={product ? product.name : 'New merch'} onClose={close} size="lg">

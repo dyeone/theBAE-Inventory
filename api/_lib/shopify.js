@@ -482,8 +482,14 @@ export async function applyLabels(cfg, sh, labels) {
     id: sh.productId, drop, tags: labels.tags, hasFields: labels.fields.length > 0,
     fields: labels.fields.map((f) => ({ ownerId: sh.productId, ...f })),
   });
-  const ue = userErrorText([...(d?.tagsRemove?.userErrors || []), ...(d?.tagsAdd?.userErrors || []), ...(d?.metafieldsSet?.userErrors || [])]);
+  const ue = userErrorText([...(d?.tagsRemove?.userErrors || []), ...(d?.tagsAdd?.userErrors || [])]);
   if (ue) throw fail(502, `Shopify species and brand: ${ue}`);
+  // A field can have rules of its own in Shopify: say which one said no.
+  const refused = (d?.metafieldsSet?.userErrors || []).map((e) => {
+    const f = labels.fields[e.field?.[1]];
+    return f ? { message: `the ${f.key} field didn't take "${f.value}" (${e.message})` } : e;
+  });
+  if (refused.length) throw Object.assign(fail(502, `Shopify species and brand: ${userErrorText(refused)}`), { onlyFields: true });
   sh.labels = { tags: labels.tags, key: labels.key };
 }
 
