@@ -300,9 +300,17 @@ async function putUp(cfg, state, brandId, no, rev, user) {
     sh = { ...sh, sizes: { ...sh.sizes, [s.id]: { ...at(), qty: s.stock } } };
     await keep(sh);
   }
+  // "Merch" is a tag only: the store's Species field takes just plant species.
+  // If its Brand field says no, the tags are on, so it goes live and says so.
+  const { brand } = await labelFields(cfg, state);
+  const labels = labelsOf({ species: 'Merch', brand: p.brand }, { brand });
+  if (labelsBehind(sh, labels)) {
+    try { await applyLabels(cfg, sh, labels); } catch (e) {
+      if (!e.onlyFields) throw e;
+      sh.error = `It's live, but ${e.message}`;
+    }
+  }
   if (sh.status !== 'ACTIVE') { await setStatus(cfg, sh.productId, 'ACTIVE'); sh = { ...sh, status: 'ACTIVE' }; }
-  const labels = labelsOf({ species: 'Merch', brand: p.brand }, await labelFields(cfg, state));
-  if (labelsBehind(sh, labels)) await applyLabels(cfg, sh, labels);
   const channels = missingChannels(sh, await salesChannels(cfg, state), state);
   if (channels.length) await publishOn(cfg, state, sh, channels);
   delete sh.unfinished;

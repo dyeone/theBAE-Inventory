@@ -92,7 +92,13 @@ const answer = (op, v, query) => {
   }
   if (op === 'St') { byId(v.product.id).status = v.product.status; return { productUpdate: { product: v.product, userErrors: [] } }; }
   if (op === 'MerchStock') return { nodes: v.ids.map((id) => { const p = byId(id); return p ? { id, status: p.status, variants: { nodes: p.variants.slice(0, Number(query.match(/variants\(first: (\d+)/)[1])).map((x) => ({ id: x.id, inventoryItem: { inventoryLevel: { quantities: [{ quantity: x.qty }] } } })) } } : null; }) };
-  if (op === 'Labels') { byId(v.id).tags = v.tags; return { tagsRemove: { userErrors: [] }, tagsAdd: { userErrors: [] } }; }
+  if (op === 'Labels') {
+    byId(v.id).tags = v.tags;
+    // Like the real store: a field can have a rule, and one no means none are set.
+    const bad = v.fields.flatMap((f, i) => (shop.rules?.[f.key] && !shop.rules[f.key].includes(f.value) ? [{ field: ['metafields', String(i), 'value'], message: 'Value is not the correct format.' }] : []));
+    if (!bad.length) byId(v.id).fields = v.fields.map((f) => [f.key, f.value]);
+    return { tagsRemove: { userErrors: [] }, tagsAdd: { userErrors: [] }, ...(v.hasFields ? { metafieldsSet: { userErrors: bad } } : {}) };
+  }
   if (op === 'Pub') { byId(v.id).on = v.input.length; return { publishablePublish: { userErrors: shop.refuse ? [{ message: 'no' }] : [] } }; }
   if (op === 'Orders') return { orders: { nodes: copy(shop.orders), pageInfo: { hasNextPage: false } } };
   return null;
@@ -220,6 +226,20 @@ test('a publish that breaks halfway says so and the next try uses the same produ
   shop.refuse = false;
   const done = (await call('merch-publish', { no: 1, rev: p.rev })).product;
   assert.deepEqual([done.state, done.error, shop.products.length], ['live', null, 1]);
+});
+
+test('merch is not a species, and a brand the store\'s field refuses doesn\'t hold it back', async () => {
+  const field = (key) => ({ name: key, namespace: 'custom', key, type: 'single_line_text_field', choices: null });
+  db.app_settings[0].data.labelFields = { species: field('species'), brand: field('brand') };
+  shop.rules = { species: ['Anthurium'], brand: ['theBAE'] };
+  const ours = await goLive();
+  assert.deepEqual([ours.state, ours.error, shop.products[0].fields, shop.products[0].tags], ['live', null, [['brand', 'theBAE']], ['Merch', 'theBAE']]);
+  const theirs = await goLive({ brand: 'BoyGardening' });
+  assert.equal(theirs.state, 'live');
+  assert.match(theirs.error, /It's live, but .*brand field didn't take "BoyGardening"/);
+  assert.deepEqual([shop.products[1].status, shop.products[1].on, shop.products[1].tags], ['ACTIVE', 2, ['Merch', 'BoyGardening']]);
+  shop.rules.brand.push('BoyGardening');   // allowed in Shopify → the next try clears it
+  assert.equal((await call('merch-publish', { no: 2, rev: theirs.rev })).product.error, null);
 });
 
 test('taking off, deleting, and one deleted in Shopify', async () => {
