@@ -41,6 +41,7 @@ import { findDupeLots } from './dupeLots.js';
 import { listingNumber, listingTitle, shownLot } from './listingNumber.js';
 import { resolveBoxCarrier, derivedBoxCarrier, isAnthuriumItem, hasPaidNextDay, boxUpsServiceKey, isNextDayService } from './carrier.js';
 import { compareBoxesBySize, boxValue } from './boxSort.js';
+import { merchSku } from './merchLine.js';
 import { useIsMobile } from '../ui/useIsMobile.js';
 
 // Re-export the shared building blocks so SalesUploadModal's existing
@@ -1453,7 +1454,7 @@ export function PackingView({
                   // + SKU, like the live-sale labels.
                   const allBoxes = groups.flatMap(g => g.boxes);
                   const antItems = allBoxes.flatMap(b =>
-                    (b.items || []).filter(i => isAnthuriumItem(i) || i.lotKind === 'unmatched')
+                    (b.items || []).filter(i => isAnthuriumItem(i) || (i.lotKind === 'unmatched' && !merchSku(i)))
                   );
                   const n = antItems.length;
                   return (
@@ -2235,7 +2236,7 @@ function BoxItemsList({ box, salesById, onTogglePacked, dupeLots, findDupeLotBox
           ? `$${priceRaw.toFixed(2)}`
           : null;
         const isGiveaway = item.lotKind === 'giveaway';
-        const isUnmatched = item.lotKind === 'unmatched';
+        const isUnmatched = item.lotKind === 'unmatched' && !merchSku(item);
         const shippedAlready = ['shipped', 'delivered'].includes(item.status);
 
         // Visual treatment: matched lots get an emerald accent, unmatched
@@ -2306,7 +2307,7 @@ function BoxItemsList({ box, salesById, onTogglePacked, dupeLots, findDupeLotBox
             <div className="min-w-0 flex-1">
               <div className={`flex items-baseline gap-2 flex-wrap ${isPacked ? 'line-through text-gray-500' : ''}`}>
                 {item.sku && (
-                  <span className="font-mono text-[11px] text-gray-500 shrink-0">{item.sku}</span>
+                  <span className="font-mono text-[11px] text-gray-500 shrink-0">{merchSku(item) || item.sku}</span>
                 )}
                 {name && (
                   <span className="text-gray-900 font-medium truncate">{name}</span>

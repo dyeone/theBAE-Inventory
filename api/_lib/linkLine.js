@@ -11,6 +11,7 @@ const LINKABLE_STATUS = ['available', 'listed', 'acclimated', 'sold'];
 export function isOpenLine(i) {
   return !!i && !i.deletedAt
     && i.lotKind === 'unmatched'
+    && !i.shopify?.merch
     && /^UNMATCHED-/i.test(String(i.sku || ''))
     && i.status === 'sold'
     && !!i.shipmentBoxId

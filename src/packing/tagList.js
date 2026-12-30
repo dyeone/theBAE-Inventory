@@ -1,5 +1,6 @@
 import { shortBoxCode } from '../labels/boxCode.js';
 import { listingText, compareListing } from './listingNumber.js';
+import { merchSku } from './merchLine.js';
 
 // Plants that ship with a tag: OUR OWN plants the buyer paid $100 or more
 // for. Consignment plants (sold for a seller — sellerId set, SKU carries the
@@ -18,7 +19,7 @@ export const TAG_PRICE_MIN = 100;
 export function needsTag(item) {
   if (!item || item.deletedAt) return false;
   if (item.sellerId) return false;                 // consignment: the seller's plant, no tag
-  if (/^DBL-/i.test(item.sku || '')) return false;
+  if (/^DBL-/i.test(item.sku || '') || merchSku(item)) return false;
   const price = parseFloat(item.salePrice);
   return Number.isFinite(price) && price >= TAG_PRICE_MIN;
 }

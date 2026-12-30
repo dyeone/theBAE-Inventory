@@ -12,6 +12,7 @@
 // price, buyer, box — so it prints, scans and packs like any other plant.
 import { sharedWords } from './nameMatch.js';
 import { isNigelBoxId } from './platform.js';
+import { merchSku } from './merchLine.js';
 
 // Lines that are never a plant: shipping upgrades, add-ons, credits.
 const NOT_A_PLANT = /(heat\s*pack|insulat|\bhold\b|mailer|upgrade|next\s*day|2[\s-]*day|overnight|shipping|store\s*credit|coupon|gift\s*card|sponge|bae\s*aid|\btip\b|donation)/i;
@@ -23,6 +24,7 @@ const NOT_A_PLANT = /(heat\s*pack|insulat|\bhold\b|mailer|upgrade|next\s*day|2[\
 export function isOpenPlantLine(i) {
   return !!i && !i.deletedAt
     && i.lotKind === 'unmatched'
+    && !merchSku(i)
     && /^UNMATCHED-/i.test(String(i.sku || ''))
     && i.status === 'sold'
     && !!i.shipmentBoxId

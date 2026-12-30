@@ -115,7 +115,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // One GraphQL call. Throttling is retried (the bucket refills at the store's
 // restore rate); a 401 re-mints a client-credentials token once. GraphQL
 // errors throw; userErrors are the caller's to read.
-async function gql(cfg, query, variables = {}) {
+export async function gql(cfg, query, variables = {}) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const token = await accessToken(cfg, { fresh: attempt > 0 && !cfg.token });
     const r = await fetch(`https://${cfg.shop}.myshopify.com/admin/api/${API_VERSION}/graphql.json`, {
@@ -145,14 +145,14 @@ async function gql(cfg, query, variables = {}) {
   throw failAll(503, 'Shopify is busy (rate limited) — the next sync will retry');
 }
 
-function userErrorText(list) {
+export function userErrorText(list) {
   const errs = (list || []).filter(Boolean);
   return errs.length ? errs.map((e) => e.message).join('; ') : '';
 }
 
 // ─── shared state + lock ────────────────────────────────────────────────────
 
-async function loadState(brandId) {
+export async function loadState(brandId) {
   const { data } = await supabase.from('app_settings').select('data').eq('id', STATE_NS + brandId).maybeSingle();
   return data?.data && typeof data.data === 'object' ? { ...data.data } : {};
 }
@@ -194,6 +194,31 @@ async function acquireLock(brandId, ms) {
 async function releaseLock(brandId, owner) {
   if (!owner) return;
   await supabase.from('app_settings').delete().eq('id', LOCK_NS + brandId).eq('data->>owner', owner);
+}
+
+// What was looked up about the store itself, kept for next time.
+const lookedUp = (state) => Object.fromEntries(
+  ['locationId', 'publicationId', 'channels', 'channelsAt', 'labelFields', 'labelFieldsAt'].map((k) => [k, state[k] || null]),
+);
+
+// Run something on the store under the brand's lock, waiting out a sync
+// that's running (merch.js). run(cfg, state).
+export async function withStore(brandId, user, run, { waitMs = 25000 } = {}) {
+  const cfg = shopifyConfig(brandId);
+  if (!cfg) throw fail(409, 'The website (Shopify) isn\'t connected for this brand yet');
+  const until = Date.now() + waitMs;
+  let owner = await acquireLock(brandId, 120000);
+  while (!owner) {
+    if (Date.now() > until) throw fail(409, 'The website is being synced right now — try again in a minute');
+    await sleep(2000);
+    owner = await acquireLock(brandId, 120000);
+  }
+  try {
+    const state = await loadState(brandId);
+    try { return await run(cfg, state); } finally { await saveState(brandId, lookedUp(state), user).catch(() => {}); }
+  } finally {
+    await releaseLock(brandId, owner);
+  }
 }
 
 // Does this sale event hold its plants right now? An 'ongoing' event dated
@@ -270,6 +295,8 @@ export function shopifyTitle(item) {
   return t.slice(0, 255);
 }
 
+export const paragraphs = (lines) => lines.map((l) => `<p>${esc(l)}</p>`).join('');
+
 function shopifyDescription(item) {
   const override = String(details(item).description ?? '').trim();
   const lines = override
@@ -277,7 +304,7 @@ function shopifyDescription(item) {
     : [item.name, item.variety ? `Variety: ${item.variety}` : ''].filter(Boolean);
   if (item.saleCode) lines.push(`Plant code: ${item.saleCode}`);
   lines.push('You receive the exact plant pictured.');
-  return lines.map((l) => `<p>${esc(l)}</p>`).join('');
+  return paragraphs(lines);
 }
 
 const priceOf = (item) => {
@@ -341,7 +368,7 @@ export function desiredListing(item, openSaleIds) {
   return { want: 'active', reason: '' };
 }
 
-async function ensureLocation(cfg, state) {
+export async function ensureLocation(cfg, state) {
   if (state.locationId) return state.locationId;
   const d = await gql(cfg, 'query { location { id name } }');
   if (!d?.location?.id) throw fail(502, 'Shopify has no primary location — add one in Settings → Locations');
@@ -362,7 +389,7 @@ export function channelsOf(nodes) {
     .filter((p) => p?.id && (p.catalog?.__typename === 'AppCatalog' || /online store/i.test(p.catalog?.title || '')))
     .map((p) => ({ id: p.id, title: p.catalog?.title || 'Sales channel' }));
 }
-async function salesChannels(cfg, state) {
+export async function salesChannels(cfg, state) {
   if (state.channels?.length && Date.now() - Date.parse(state.channelsAt || 0) < CHANNELS_EVERY_MS) return state.channels;
   const d = await gql(cfg, 'query Pubs { publications(first: 50) { nodes { id catalog { __typename title } } } }');
   const list = channelsOf(d?.publications?.nodes);
@@ -414,7 +441,7 @@ export function labelFieldsOf(nodes) {
   }
   return found;
 }
-async function labelFields(cfg, state) {
+export async function labelFields(cfg, state) {
   if (state.labelFields && Date.now() - Date.parse(state.labelFieldsAt || 0) < FIELDS_EVERY_MS) return state.labelFields;
   const d = await gql(cfg, `query Fields {
     metafieldDefinitions(ownerType: PRODUCT, first: 250) { nodes { name namespace key type { name } validations { name value } } }
@@ -427,8 +454,8 @@ async function labelFields(cfg, state) {
 // What a plant's listing should carry: { tags, fields, key, notes }. key = all
 // of it in one string (kept on the plant, to see when it changed); notes = why
 // a field can't be filled.
-export function labelsFor(item, sellerById, fields) {
-  const values = { species: speciesOf(item), brand: brandOf(item, sellerById) };
+export const labelsFor = (item, sellerById, fields) => labelsOf({ species: speciesOf(item), brand: brandOf(item, sellerById) }, fields);
+export function labelsOf(values, fields) {
   const out = { tags: Object.values(values).filter(Boolean), fields: [], notes: [] };
   for (const [which, value] of Object.entries(values)) {
     const def = fields?.[which];
@@ -442,9 +469,9 @@ export function labelsFor(item, sellerById, fields) {
   out.key = JSON.stringify([out.tags, out.fields.map((f) => [f.namespace, f.key, f.value])]);
   return out;
 }
-const labelsBehind = (sh, labels) => sh.labels?.key !== labels.key;
+export const labelsBehind = (sh, labels) => sh.labels?.key !== labels.key;
 
-async function applyLabels(cfg, sh, labels) {
+export async function applyLabels(cfg, sh, labels) {
   const now = new Set(labels.tags.map((t) => t.toLowerCase()));
   const drop = [...new Set([...LABELS, ...(sh.labels?.tags || [])])].filter((t) => !now.has(t.toLowerCase()));
   const d = await gql(cfg, `mutation Labels($id: ID!, $drop: [String!]!, $tags: [String!]!, $fields: [MetafieldsSetInput!]!, $hasFields: Boolean!) {
@@ -492,7 +519,7 @@ async function stageVideo(cfg, videoUrl, item) {
   return t.resourceUrl;
 }
 
-async function setQuantity(cfg, state, inventoryItemId, quantity, from) {
+export async function setQuantity(cfg, state, inventoryItemId, quantity, from) {
   const locationId = await ensureLocation(cfg, state);
   const d = await gql(cfg, `mutation Qty($input: InventorySetQuantitiesInput!, $key: String!) {
     inventorySetQuantities(input: $input) @idempotent(key: $key) { userErrors { code field message } }
@@ -518,7 +545,7 @@ async function setQuantity(cfg, state, inventoryItemId, quantity, from) {
   throw fail(502, `Shopify stock: ${userErrorText(errs)}`);
 }
 
-async function setStatus(cfg, productId, status) {
+export async function setStatus(cfg, productId, status) {
   const d = await gql(cfg, `mutation St($product: ProductUpdateInput!) {
     productUpdate(product: $product) { product { id status } userErrors { field message } }
   }`, { product: { id: productId, status } });
@@ -596,6 +623,28 @@ async function createListing(cfg, state, item) {
     fp: fingerprint(item),
     createdAt: new Date().toISOString(),
   };
+}
+
+// Put a product on these sales channels. All at once; if Shopify refuses any,
+// one by one, so the channels that take are kept and only the refused ones
+// are tried again next time.
+export async function publishOn(cfg, state, sh, channels) {
+  const publish = (list) => gql(cfg, `mutation Pub($id: ID!, $input: [PublicationInput!]!) {
+    publishablePublish(id: $id, input: $input) { userErrors { field message } }
+  }`, { id: sh.productId, input: list.map((c) => ({ publicationId: c.id })) })
+    .then((d) => userErrorText(d?.publishablePublish?.userErrors));
+  const on = new Set(publishedTo(sh, state));
+  const refused = [];
+  if (!(await publish(channels))) channels.forEach((c) => on.add(c.id));
+  else {
+    for (const c of channels) {
+      const ue = await publish([c]);
+      if (ue) refused.push(`${c.title} (${ue})`); else on.add(c.id);
+    }
+  }
+  sh.publishedTo = [...on];
+  delete sh.published;
+  if (refused.length) throw fail(502, `Shopify didn't put it on ${refused.join('; ')}`);
 }
 
 // Make the product match the plant. Every step is checked against the
@@ -679,24 +728,7 @@ async function applyActive(cfg, state, item, sh, channels, assertCurrent) {
   const missing = missingChannels(sh, channels || await salesChannels(cfg, state), state);
   if (missing.length) {
     await assertCurrent();
-    // All at once; if Shopify refuses any, one by one, so the channels that
-    // take are kept and only the refused ones are tried again next sync.
-    const publish = (list) => gql(cfg, `mutation Pub($id: ID!, $input: [PublicationInput!]!) {
-      publishablePublish(id: $id, input: $input) { userErrors { field message } }
-    }`, { id: sh.productId, input: list.map((c) => ({ publicationId: c.id })) })
-      .then((d) => userErrorText(d?.publishablePublish?.userErrors));
-    const on = new Set(publishedTo(sh, state));
-    const refused = [];
-    if (!(await publish(missing))) missing.forEach((c) => on.add(c.id));
-    else {
-      for (const c of missing) {
-        const ue = await publish([c]);
-        if (ue) refused.push(`${c.title} (${ue})`); else on.add(c.id);
-      }
-    }
-    sh.publishedTo = [...on];
-    delete sh.published;
-    if (refused.length) throw fail(502, `Shopify didn't put it on ${refused.join('; ')}`);
+    await publishOn(cfg, state, sh, missing);
   }
   sh.fp = fingerprint(item);
   // A sale can happen during an external inventory/publication request. The
@@ -802,7 +834,7 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
     // the sellers a brand could come out wrong, so then they're left; without
     // the store's fields the tags still go.
     const labelNotes = new Set();
-    let labelsOf = null;
+    let labelsOfItem = null;
     if (brandId === 'bae' && !stockOnly) {
       const { data: sellers, error } = await supabase.from('sellers').select('id, name').eq('brandId', brandId);
       if (!error) {
@@ -811,7 +843,7 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
           labelNotes.add(`Couldn't look up the Species and Brand fields — ${e.message}`);
           return state.labelFields || (publish ? {} : null);
         });
-        if (fields) labelsOf = (item) => labelsFor(item, sellerById, fields);
+        if (fields) labelsOfItem = (item) => labelsFor(item, sellerById, fields);
       }
     }
 
@@ -839,7 +871,7 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
       if (retiring.has(sh.productId)) { want = 'gone'; reason = 'listing is being retired'; }
       if (stockOnly && want === 'active') continue;
       const listed = !!sh.productId;
-      const labels = labelsOf && want === 'active' ? labelsOf(item) : null;
+      const labels = labelsOfItem && want === 'active' ? labelsOfItem(item) : null;
       labels?.notes.forEach((n) => labelNotes.add(n));
       let needs;
       if (want === 'active') needs = !listed || sh.status !== 'ACTIVE' || sh.fp !== fingerprint(item) || sh.qty !== 1
@@ -963,7 +995,7 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
       // Last, and on its own: a listing that's up stays up if its species and
       // brand don't take — confirming it again tries them again.
       if (publish && want === 'active' && sh.status === 'ACTIVE' && !sh.error) {
-        const labels = labelsOf?.(item);
+        const labels = labelsOfItem?.(item);
         if (labels && labelsBehind(sh, labels)) {
           try { await applyLabels(cfg, sh, labels); } catch (e) {
             if (e.global) streak += 1;
@@ -981,12 +1013,7 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
     const fresh = await loadState(brandId);
     await saveState(brandId, {
       ...(retired.size ? { retire: (fresh.retire || []).filter((r) => !retired.has(r.productId)) } : {}),
-      locationId: state.locationId || null,
-      publicationId: state.publicationId || null,
-      channels: state.channels || null,
-      channelsAt: state.channelsAt || null,
-      labelFields: state.labelFields || null,
-      labelFieldsAt: state.labelFieldsAt || null,
+      ...lookedUp(state),
       lastListingSyncAt: new Date().toISOString(),
       lastError: errors.length ? `${errors.length} listing${errors.length === 1 ? '' : 's'} failed — see the plants marked in red`
         : [...labelNotes].join(' · ').slice(0, 400) || null,
@@ -1062,6 +1089,8 @@ async function openShopifyBoxes(brandId) {
 // again finds it — in the trash too: a placeholder the packer put a plant
 // on is trashed, and must not come back.
 const placeholderSku = (brandId, order, n) => `UNMATCHED-SHOP-${brandId}-${order.number}-${n}`;
+
+const isMerchSku = (sku) => /^MERCH-\d/i.test(sku);
 
 // How a row reads in a problem: a plant by its code / SKU, a placeholder by its title.
 const rowLabel = (r) => (r.lotKind === 'unmatched' ? `"${r.name}"` : (r.saleCode || r.sku));
@@ -1192,12 +1221,15 @@ async function ingestOrder(brandId, order, openBoxes, problems, out, user, ctx) 
   // A line no plant could be found for still ships: a placeholder in the
   // buyer's box (purple on the packer's screen), which the packer fills by
   // scanning the plant in hand (api/_lib/linkLine.js).
-  const placeholder = async (l, n, sku, m) => {
+  // Merch (its SKU says so, merch.js) is one too: no plant to find, the
+  // packer just ticks it — shopify.merch is what tells the screens.
+  const placeholder = async (l, n, sku, m, merch = false) => {
     const row = {
       id: newId(),
       brandId,
       sku: placeholderSku(brandId, order, n),
       type: 'plant',
+      ...(merch ? { variety: 'Merch' } : {}),
       name: String(l.name || 'Shopify order line').slice(0, 200),
       quantity: qtyOf(l),
       status: 'sold',
@@ -1217,7 +1249,7 @@ async function ingestOrder(brandId, order, openBoxes, problems, out, user, ctx) 
       orderDate: soldAt,
       orderShippingFee: feeLeft,
       notes: `Shopify ${order.name}`,
-      shopify: orderRef(l),
+      shopify: { ...orderRef(l), ...(merch ? { merch: sku } : {}) },
       createdAt: now,
       createdBy: user?.displayName || 'shopify-sync',
     };
@@ -1227,6 +1259,7 @@ async function ingestOrder(brandId, order, openBoxes, problems, out, user, ctx) 
       throw fail(500, error.message);
     }
     landed(row.id);
+    if (merch) return;
     out.placeholderIds.push(row.id);
     p('unmatched', sku || null, unmatchedMessage(order, l, sku, m), l.id || n);
   };
@@ -1239,7 +1272,7 @@ async function ingestOrder(brandId, order, openBoxes, problems, out, user, ctx) 
     if (pl && pl.orderId === order.name) continue;         // already in
     if (lineRows(l, n).length) continue;                   // already in (a plant or its placeholder)
     if (order.displayFulfillmentStatus === 'FULFILLED') {
-      p('fulfilled', sku || null, `${order.name} was fulfilled in Shopify before the app saw it, so "${l.name}" wasn't added to Shipping — if that plant is gone, mark it sold by hand.`, l.id || n);
+      p('fulfilled', sku || null, `${order.name} was fulfilled in Shopify before the app saw it, so "${l.name}" wasn't added to Shipping${isMerchSku(sku) ? '' : ' — if that plant is gone, mark it sold by hand'}.`, l.id || n);
       continue;
     }
     if (pl) {
@@ -1250,6 +1283,7 @@ async function ingestOrder(brandId, order, openBoxes, problems, out, user, ctx) 
       }
       continue;
     }
+    if (isMerchSku(sku)) { await placeholder(l, n, sku, null, true); continue; }
     // No SKU (a product made by hand in Shopify), or a SKU no plant has:
     // the title's code or lot number + name.
     const m = pickPlant(l.name, await titleCandidates(brandId, l.name), { ongoingSaleIds: await ctx.ongoingSaleIds() });

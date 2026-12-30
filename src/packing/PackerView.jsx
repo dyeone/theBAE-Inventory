@@ -26,6 +26,7 @@ import { ItemNotes } from './ItemNotes.jsx';
 import { ReceivingPane } from './ReceivingPane.jsx';
 import { BoxContentBadges } from './BoxContentBadges.jsx';
 import { needsTag, tagItemsOf, TAG_PRICE_MIN } from './tagList.js';
+import { merchSku } from './merchLine.js';
 import { useIsMobile } from '../ui/useIsMobile.js';
 
 // Full-screen workflow for the 'packer' role, tuned for an iPad at a
@@ -3002,10 +3003,11 @@ function CarrierBadge({ carrier, size = 'md' }) {
 
 function ItemCard({ item, onMarkPacked, onPrintPlantLabel, dupeLots, nigel = false }) {
   const isPacked = !!item.packedAt;
-  const isUnmatched = item.lotKind === 'unmatched';
+  const merch = merchSku(item);
+  const isUnmatched = item.lotKind === 'unmatched' && !merch;
   const name = (item.name || '').trim();
   const variety = (item.variety || '').trim();
-  const showManualPack = isUnmatched && !isPacked && !!onMarkPacked;
+  const showManualPack = (isUnmatched || merch) && !isPacked && !!onMarkPacked;
   // Same lineup number open on another unpacked item — the bare # can't be
   // trusted, only the label's wk tag can.
   const isDupe = !isPacked && !!dupeLots && dupeLots.has(shownLot(item));
@@ -3036,7 +3038,7 @@ function ItemCard({ item, onMarkPacked, onPrintPlantLabel, dupeLots, nigel = fal
         )}
         <div className="flex-1 min-w-0">
           <div className={`text-base font-mono ${family.accent} ${isPacked ? '' : 'font-semibold'}`}>
-            {item.sku || '(no SKU)'}
+            {merch || item.sku || '(no SKU)'}
           </div>
           {(name || variety) && (
             <div className={`text-sm break-words ${family.accent} ${isPacked ? 'line-through opacity-70' : 'opacity-80'}`}>
@@ -3050,7 +3052,7 @@ function ItemCard({ item, onMarkPacked, onPrintPlantLabel, dupeLots, nigel = fal
             <Tag className="w-4 h-4" /> TAG
           </span>
         )}
-        {onPrintPlantLabel && !isPacked && (
+        {onPrintPlantLabel && !isPacked && !merch && (
           <button
             type="button"
             onClick={() => onPrintPlantLabel(item)}
