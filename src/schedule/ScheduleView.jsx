@@ -79,9 +79,9 @@ export function ScheduleView({ currentUser, showToast }) {
     return { people: new Set(ds.map((s) => s.userId)).size, hours: ds.reduce((n, s) => n + hoursBetween(s.from, s.to), 0) };
   };
   const weekHours = shifts.reduce((n, s) => n + hoursBetween(s.from, s.to), 0);
-  // Packers don't send availability (the admin plans their hours), so they aren't counted.
-  const asked = users.filter((u) => u.role !== 'packer');
-  const replied = asked.filter((u) => avail[u.id]?.days && Object.keys(avail[u.id].days).length).length;
+  // Streamers and packers are asked every week; an admin can send theirs but isn't waited for.
+  const asked = users.filter((u) => u.role !== 'admin');
+  const waiting = asked.filter((u) => !Object.keys(avail[u.id]?.days || {}).length);
 
   const change = (next) => { setShifts(next); setDirty(true); };
   const newId = () => `sh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -156,7 +156,8 @@ export function ScheduleView({ currentUser, showToast }) {
       {data && (
         <>
           <div className="flex items-center gap-3 text-xs text-gray-600 flex-wrap">
-            <span><b className="text-gray-900">{replied}</b> of {asked.length} replied</span>
+            <span><b className="text-gray-900">{asked.length - waiting.length}</b> of {asked.length} sent their availability</span>
+            {waiting.length > 0 && <span className="text-amber-800">Waiting for {waiting.map((u) => u.displayName).join(', ')}</span>}
             <span>·</span>
             <span><b className="text-gray-900">{shifts.length}</b> shift{shifts.length === 1 ? '' : 's'} · <b className="text-gray-900">{fmtHours(weekHours)}</b> planned</span>
             <span className="ml-auto">{view === 'day' ? 'Drag across the hours to plan a shift · tap a block to adjust it' : 'Click a cell to plan a shift'} · <span className="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-200 align-middle" /> yes · <span className="inline-block w-2.5 h-2.5 rounded-sm bg-amber-200 align-middle" /> maybe · <span className="inline-block w-2.5 h-2.5 rounded-sm bg-gray-200 align-middle" /> no</span>
@@ -296,7 +297,7 @@ function ShiftEditor({ user, date, availability, shifts, onChange, onClose }) {
         <div className={`text-sm rounded-lg px-3 py-2 border ${AVAIL_STYLE[!availability ? 'none' : dayHours(availability).length ? 'yes' : 'no']}`}>
           {availability
             ? <>{dayHours(availability).length ? <>Can work <b>{fmtRuns(dayHours(availability))}</b></> : <b>Not available</b>}{availability.note ? ` — ${availability.note}` : ''}</>
-            : (user?.role === 'packer' ? 'Packers don’t send availability — plan their hours here.' : 'No availability submitted for this day.')}
+            : 'No availability submitted for this day.'}
           {canUse && (
             <button type="button" onClick={() => { const runs = hourRuns(dayHours(availability)); setRows(runs.map(([from, to]) => ({ id: `sh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, userId: user.id, date, from, to, label: '', note: '' }))); }} className="ml-2 text-xs font-semibold underline">Use their hours</button>
           )}
