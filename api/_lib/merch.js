@@ -239,6 +239,7 @@ async function writeProduct(cfg, p) {
       title: p.name,
       descriptionHtml: paragraphs(p.description.split(/\n+/).filter((l) => l.trim())),
       productType: 'Merch',
+      vendor: p.brand,   // left out, Shopify puts the shop's own name
       ...(sh.productId ? {} : { status: 'DRAFT' }),
       ...(samePhotos ? {} : { files: p.photos.map((url) => (files[url] ? { id: files[url] } : { originalSource: url, contentType: 'IMAGE', alt: p.name })) }),
       productOptions: options.map(([name, of], i) => ({ name, position: i + 1, values: [...new Set(p.sizes.map(of))].map((v) => ({ name: v })) })),

@@ -71,6 +71,7 @@ const answer = (op, v, query) => {
     if (!p) shop.products.push(p = { id: `P${++seq}`, variants: [], media: [] });
     if (v.input.status) p.status = v.input.status;
     p.title = v.input.title;
+    p.vendor = v.input.vendor ?? p.vendor ?? 'theBAE';
     p.options = v.input.productOptions.map((o) => [o.name, ...o.values.map((x) => x.name)]);
     const combos = v.input.variants.map((n) => JSON.stringify(n.optionValues));
     assert.equal(new Set(combos).size, combos.length);
@@ -163,6 +164,17 @@ test('an edit to a live product waits for an admin, and updates the same product
   await assert.rejects(call('merch-publish', { no: 1, rev: p.rev }), denied(409, /another screen/));
   assert.equal((await call('merch-publish', { no: 1, rev: edited.rev })).product.state, 'live');
   assert.deepEqual([shop.products.length, shop.products[0].title], [1, 'Better shirt']);
+});
+
+test('the brand is the vendor and a tag on the store, also when it is changed later', async () => {
+  const p = await goLive();
+  const of = () => [shop.products[0].vendor, shop.products[0].tags];
+  assert.deepEqual(of(), ['theBAE', ['Merch', 'theBAE']]);
+  const sizes = p.sizes.map((s) => ({ ...s, seen: s.stock }));
+  const saved = (await call('merch-save', { no: 1, rev: p.rev, product: shirt({ brand: 'BoyGardening', sizes }) })).product;
+  assert.deepEqual([saved.brand, saved.state], ['BoyGardening', 'changed']);
+  await call('merch-publish', { no: 1, rev: saved.rev });
+  assert.deepEqual(of(), ['BoyGardening', ['Merch', 'BoyGardening']]);
 });
 
 test('the CEO edits only; other roles and the other brand see nothing', async () => {
