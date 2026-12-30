@@ -76,6 +76,7 @@ mocks.push(mock.module(new URL('./shopify.js', import.meta.url), {
     photosOf: (i) => i.photoUrls || [], videosOf: (i) => i.videoUrls || [],
   },
 }));
+mocks.push(mock.module(new URL('./merch.js', import.meta.url), { namedExports: { handleMerch: async () => {} } }));   // has its own test
 const { default: handler } = await import('../items.js');
 const { ANTHURIUM_TABS, LABELS, brandOf, isAnthurium, speciesOf } = await import('./websiteTab.js');
 const client = await import('../../src/forsale/websiteTabs.js');

@@ -3,6 +3,7 @@ import { wrap, methodNotAllowed } from './_lib/respond.js';
 import { brandSkuPrefix, nextSkuSerial, formatSkuSerial, SKU_SUFFIX_END_RE } from './_lib/sku.js';
 import { fetchWideById } from './_lib/fetchAll.js';
 import { feedSince, readItemFeed, itemHousekeeping } from './_lib/itemFeed.js';
+import { handleMerch } from './_lib/merch.js';
 import { settleSyntheticSkus } from './_lib/syntheticSkus.js';
 import { isOpenLine, isLinkablePlant, linkPatches } from './_lib/linkLine.js';
 import { ACCLIMATE_FROM, acclimateScan } from './_lib/acclimate.js';
@@ -703,6 +704,7 @@ export default wrap(async (req, res) => {
   if (action === 'event-assign' && req.method === 'POST') return eventAssign(req, res, user, brandId);
   if (action === 'event-unassign' && req.method === 'POST') return eventUnassign(req, res, user, brandId);
   if (action === 'media-cleanup' && req.method === 'POST') return mediaCleanup(req, res, user, brandId);
+  if (typeof action === 'string' && action.startsWith('merch-')) return handleMerch(action, req, res, user, brandId);
   // Consultant-safe stock list: what's on hand, with the list price and
   // never the cost. Any brand member. (The plain GET returns full rows with
   // costs to staff/admin — this is the narrow read for the pricing screen.)

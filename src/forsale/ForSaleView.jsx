@@ -10,6 +10,7 @@ import { PublishSheet } from './PublishSheet.jsx';
 import { isUp, publishAll, pushAllQuestion } from './publish.js';
 import { WebsiteTabChoices } from './WebsiteTabChoices.jsx';
 import { WebsiteTabs } from './WebsiteTabs.jsx';
+import { MerchSection } from './MerchSection.jsx';
 import { api } from '../api.js';
 import { PlantCard } from './PlantCard.jsx';
 import { PlantSheet } from './PlantSheet.jsx';
@@ -89,8 +90,12 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   const tab = list.id;
   const websiteName = lists.find((l) => l.pool === ON_WEBSITE).label;
   // The website lists' open tab: the type of plant, and the one under Anthurium.
-  const [plantView, setPlantView] = useStored('forsale.websiteTab', 'all', withAll(PLANT_TABS));
+  const [plantView, setPlantView] = useStored('forsale.websiteTab', 'all', [...withAll(PLANT_TABS), 'merch']);
   const [anthView, setAnthView] = useStored('forsale.anthuriumTab', 'all', withAll(ANTHURIUM_TABS));
+  // Merch is a tab of theBAE Website only; on the other website list it's All.
+  const merchTab = isBae && tab === 'website';
+  const onMerch = merchTab && plantView === 'merch';
+  const [merchCount, setMerchCount] = useState(null);
   const [selecting, setSelecting] = useState(false);
   const [sel, setSel] = useState(() => new Set());
   const [moving, setMoving] = useState(null);   // the list they're moving to | 'webtab' | 'event' | 'remove' while a bulk change runs
@@ -621,6 +626,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   };
 
   const subtitle = view === 'calendar' ? 'Sale events — put plants into them.'
+    : onMerch ? `Merch for ${list.label}. Nothing goes live until an admin confirms it.`
     : list.site ? `Plants for ${list.label}. ${tab === 'website' ? 'Nothing goes live until an admin confirms it.' : 'They wait here until that website is connected.'}`
       : tab === 'facebook' ? 'Plants to post on Facebook. Copy the post and paste it there.'
         : `Plants for Palmstreet — the CSV and sale events${canWebsite ? '. Select some to move them to another list' : ''}.`;
@@ -652,7 +658,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
       </div>
 
       {list.site && isBae && (
-        <WebsiteTabs items={listItems} sellerById={sellerById} plant={plantView} sub={anthView} onOpen={openWebTab} />
+        <WebsiteTabs items={listItems} sellerById={sellerById} plant={plantView === 'merch' && !onMerch ? 'all' : plantView} sub={anthView} merch={merchTab ? { count: merchCount } : null} onOpen={openWebTab} />
       )}
 
       {unmigrated && (
@@ -724,6 +730,8 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
           onExportEvent={onExportEvent}
           onOpenPlant={(i) => setOpenId(i.id)}
         />
+      ) : onMerch ? (
+        <MerchSection isAdmin={canWebsite} showToast={showToast} onCount={setMerchCount} />
       ) : (
         <>
           {tab === 'website' && (

@@ -1,6 +1,7 @@
 import JsBarcode from 'jsbarcode';
 import { jsPDF } from 'jspdf';
 import { shortBoxCode } from './boxCode.js';
+import { merchSku } from '../packing/merchLine.js';
 
 // 2"×1" box-tag PDF builder, shared by the Shipping tab's BoxLabelSheet
 // (batch printing) and the packer's per-box "Print box tag" button. Kept in
@@ -27,7 +28,7 @@ export function displayHeader(box) {
   const brand = (document.documentElement.getAttribute('data-brand') || 'bae-gin').toUpperCase();
   const carrier = String(box.carrier || 'usps').toUpperCase();
   const items = box.items || [];
-  const hasUnmatched = items.some(i => i.lotKind === 'unmatched');
+  const hasUnmatched = items.some(i => i.lotKind === 'unmatched' && !merchSku(i));
   const hasAnthurium = items.some(i => (i.variety || '').toLowerCase() === 'anthurium');
   const marker = hasUnmatched ? '#' : '*';
   const tag = hasAnthurium ? ' · ANT' : '';

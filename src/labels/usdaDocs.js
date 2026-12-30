@@ -20,6 +20,7 @@
 import { shortBoxCode } from './boxCode.js';
 import { printGeneratedPdf } from '../packing/labelPdf.js';
 import { listingText } from '../packing/listingNumber.js';
+import { merchSku } from '../packing/merchLine.js';
 
 // Pure black / pure white only — both documents may land on a 1-bit
 // thermal printer, where any grey or colour dithers into mud.
@@ -60,7 +61,7 @@ export function usdaConfig() {
 // sphagnum moss. No soil." Count = physical plants (placeholders included:
 // they ARE plants in the box, just unlinked); genus from the box contents.
 export function contentsStatement(box) {
-  const items = (box?.items || []).filter(i => i.type !== 'merch');
+  const items = (box?.items || []).filter(i => !merchSku(i));
   const n = items.reduce((s, i) => s + (parseInt(i.quantity, 10) || 1), 0) || 1;
   const allAnthurium = items.length > 0 && items.every(
     i => (i.variety || '').toLowerCase() === 'anthurium' || i.lotKind === 'unmatched',

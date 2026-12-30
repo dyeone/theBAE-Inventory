@@ -161,6 +161,14 @@ export const api = {
     request('/items', { method: 'POST', body: { action: 'link-to-line', plantId, lineId } }),
   assignItemsToSale: ({ itemIds, saleId }) =>
     request('/items', { method: 'POST', body: { action: 'assign-to-sale', itemIds, saleId } }),
+  // Merch on theBAE's website (api/_lib/merch.js). stock: ask the store what
+  // sold first. rev: the version the person was looking at.
+  merchList: ({ stock = false } = {}) => request(`/items?action=merch-list${stock ? '&stock=1' : ''}`),
+  merchSave: ({ no, rev, product }) => request('/items', { method: 'POST', body: { action: 'merch-save', no, rev, product } }).then(r => r.product),
+  merchPhoto: ({ fileBase64, contentType }) => request('/items', { method: 'POST', body: { action: 'merch-photo', fileBase64, contentType } }).then(r => r.url),
+  merchPublish: ({ no, rev }) => request('/items', { method: 'POST', body: { action: 'merch-publish', no, rev } }).then(r => r.product),
+  merchOff: (no) => request('/items', { method: 'POST', body: { action: 'merch-off', no } }).then(r => r.product),
+  merchDelete: (no) => request('/items', { method: 'POST', body: { action: 'merch-delete', no } }),
   // For Sale tab (api/_lib/pool.js + shopify.js). pool: 'palmstreet' |
   // 'shopify' | 'boygardening' | 'facebook' | null (out of the tab). Joining a pool mints the plant's code.
   poolStatus: () => request('/items?action=pool-status'),
