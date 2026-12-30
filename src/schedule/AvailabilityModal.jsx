@@ -4,7 +4,7 @@ import { AvailabilityForm } from './AvailabilityForm.jsx';
 import { mondayOf, todayStr, addDays, weekLabel } from './weekUtils.js';
 
 // "My availability": this week and the next two, one tab each. Opened from
-// the packing bench's top bar (team members) and the Schedule tab (admins).
+// the packing bench (AvailabilityAsk) and the Schedule tab (admins).
 export function AvailabilityModal({ onClose, onSaved }) {
   const thisWeek = mondayOf(todayStr());
   const weeks = [thisWeek, addDays(thisWeek, 7), addDays(thisWeek, 14)];

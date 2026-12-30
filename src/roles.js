@@ -21,7 +21,7 @@
 export const ROLES = [
   { id: 'admin', label: 'Admin', hint: 'full access' },
   { id: 'ceo', label: 'CEO', hint: 'Inventory and For Sale tabs only (sees costs; can\'t push to the website)' },
-  { id: 'packer', label: 'Packer', hint: 'packing bench only — shipping, labels, receiving, TC acclimation; no prices' },
+  { id: 'packer', label: 'Packer', hint: 'packing bench only — shipping, labels, receiving, TC acclimation, weekly availability; no prices' },
   { id: 'streamer', label: 'Streamer', hint: 'availability, schedule, available inventory with list prices + sell notes' },
   { id: 'consultant', label: 'Consultant', hint: 'wholesale pricing only (list price + seller note, mobile)' },
 ];

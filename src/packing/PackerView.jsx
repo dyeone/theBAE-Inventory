@@ -4,6 +4,7 @@ import { LogOut, Package, ScanLine, Check, ArrowLeft, AlertCircle, Camera, Truck
 import { api } from '../api.js';
 import { AuthContext } from '../AuthContext.js';
 import { ScheduleCalendar } from '../schedule/ScheduleCalendar.jsx';
+import { AvailabilityAsk } from '../schedule/AvailabilityAsk.jsx';
 import { getRealtimeClient, REALTIME_CONFIGURED } from '../supabaseRealtime.js';
 import { shortBoxCode, normalizeBoxCode, normalizeSku, isBoxCode } from '../labels/boxCode.js';
 import { findBySaleCode } from '../forsale/saleCode.js';
@@ -844,7 +845,8 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
   // input must not drive the (covered) packing flow behind it.
   // The acclimation pane owns its own scanner field, so it counts as an
   // overlay too: the hidden bench scanner must not take scans from it.
-  const overlayOpen = !!cameraMode || printerSheetOpen || acclimationOpen || !!linkOffer;
+  const [availabilityOpen, setAvailabilityOpen] = useState(false);
+  const overlayOpen = !!cameraMode || printerSheetOpen || acclimationOpen || availabilityOpen || !!linkOffer;
   const overlayRef = useRef(overlayOpen);
   useEffect(() => { overlayRef.current = overlayOpen; }, [overlayOpen]);
   useEffect(() => {
@@ -852,6 +854,13 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
     const t = setTimeout(() => scanRef.current?.focus({ preventScroll: true }), 60);
     return () => clearTimeout(t);
   }, [activeBoxId, overlayOpen, loading]);
+  // The availability form has no field of its own to take the focus, so the
+  // scan field lets go of it here (after the opening tap's own refocus).
+  useEffect(() => {
+    if (!availabilityOpen) return undefined;
+    const t = setTimeout(() => scanRef.current?.blur(), 60);
+    return () => clearTimeout(t);
+  }, [availabilityOpen]);
   useEffect(() => {
     const refocus = (e) => {
       if (overlayRef.current) return;
@@ -1289,6 +1298,7 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
     setScanValue('');
     // The link sheet is asking which line a plant is: a stray scan must not
     // drive the screen behind it.
+    if (availabilityOpen) { if (v) showToast('Close My availability before scanning', 2500); return; }
     if (v && linkOffer) { showToast('Pick a line or Cancel first', 2500); return; }
     if (v) {
       if (activeBox) {
@@ -1616,6 +1626,7 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
               <div className="max-w-5xl mx-auto space-y-2 mb-3">
                 {/* The team's week (the admin plans it) — foldable so the boxes come first. */}
                 <ScheduleCalendar me={currentUser?.id} collapsible storageKey="bench-schedule-open" />
+                <AvailabilityAsk onOpenChange={setAvailabilityOpen} />
                 {/* Acclimation — scan plants or TCs into acclimation. Always offered:
                     it isn't tied to any order or box. */}
                 <button

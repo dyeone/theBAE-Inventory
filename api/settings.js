@@ -1215,15 +1215,11 @@ const SHIFT_STATUSES = new Set(['yes', 'maybe', 'no']);
 const SHIFT_MAX_PER_WEEK = 200;
 const SHIFT_LABEL_MAX = 40;
 const SHIFT_NOTE_MAX = 300;
-// Who is scheduled: admins and streamers. Packers aren't on the roster
-// (operator's split, 2026-10-04: the bench does shipping + acclimation; the
-// schedule and availability belong to the streamers).
-// Who the admin can schedule (the roster) vs who sends weekly availability.
-// Packers are scheduled by the admin directly — the bench has no
-// availability form (operator 2026-12-23: "admin will schedule for streamer
-// and packer").
-const SHIFT_ROSTER_ROLES = new Set(['admin', 'streamer', 'packer']);
-const SHIFT_AVAIL_ROLES = new Set(['admin', 'streamer']);
+// The team: who the admin schedules, and who sends weekly availability.
+// Packers are on it since 2026-12-23 ("admin will schedule for streamer and
+// packer") and send their hours too since 2026-12-29 ("for streamer and
+// packer, they need to submit their availability each week").
+const SHIFT_TEAM_ROLES = new Set(['admin', 'streamer', 'packer']);
 // The roster label: admin wins, then packer + streamer, streamer, packer.
 export function shiftRole(roles) {
   if (roles.includes('admin')) return 'admin';
@@ -1266,7 +1262,7 @@ async function shiftRoster() {
   if (error) { const e = new Error(error.message); e.status = 500; throw e; }
   return (data || [])
     .map((u) => ({ id: u.id, displayName: u.displayName || u.username, roles: rolesOf(u) }))
-    .filter((u) => u.roles.some((r) => SHIFT_ROSTER_ROLES.has(r)))
+    .filter((u) => u.roles.some((r) => SHIFT_TEAM_ROLES.has(r)))
     .map((u) => ({ id: u.id, displayName: u.displayName, role: shiftRole(u.roles) }));
 }
 
@@ -1362,7 +1358,7 @@ export async function handleShifts(action, req, res, user) {
     }
     case 'shift-availability-save': {
       if (req.method !== 'POST') return methodNotAllowed(res, ['POST']);
-      if (!(user.roles || [user.role]).some((r) => SHIFT_AVAIL_ROLES.has(r))) { const e = new Error('Only streamers and admins send shift availability'); e.status = 403; throw e; }
+      if (!(user.roles || [user.role]).some((r) => SHIFT_TEAM_ROLES.has(r))) { const e = new Error('Only streamers, packers and admins send shift availability'); e.status = 403; throw e; }
       const week = requireWeek(req.body?.week);
       const clean = cleanAvailability(req.body, week, new Date().toISOString());
       await writeSetting(`${SHIFT_AVAIL_NS}${week}:${user.id}`, clean, user);

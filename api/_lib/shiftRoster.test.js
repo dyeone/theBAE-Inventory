@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, mock, test } from 'node:test';
 
-// The shift roster: the admin schedules streamers AND packers; only admins
-// and streamers send availability; everyone sees the published week with
+// The shift roster: the admin schedules streamers AND packers; both send
+// their availability each week, admins may; everyone sees the published week with
 // each person's role (api/settings.js handleShifts).
 let db;
 class Query {
@@ -96,10 +96,16 @@ test('the admin can plan a packer\'s shift, and the team sees it once published'
   }
 });
 
-test('packers and consultants don\'t send availability; streamers do', async () => {
+test('streamers and packers send availability, the admin reads it; consultants don\'t', async () => {
   const body = { week: WEEK, days: { '2026-12-22': { hours: [9, 10, 11] } } };
-  await assert.rejects(call('shift-availability-save', people.packer, { method: 'POST', body }), (e) => e.status === 403);
   await assert.rejects(call('shift-availability-save', people.consultant, { method: 'POST', body }), (e) => e.status === 403);
-  const ok = await call('shift-availability-save', people.streamer, { method: 'POST', body });
-  assert.equal(ok.statusCode, 200);
+  for (const who of ['streamer', 'packer']) {
+    const ok = await call('shift-availability-save', people[who], { method: 'POST', body });
+    assert.equal(ok.statusCode, 200, who);
+    const own = await call('shift-week', people[who], { query: { week: WEEK } });
+    assert.deepEqual(own.body.mine.days['2026-12-22'].hours, [9, 10, 11], who);
+    assert.deepEqual(own.body.availability, {}, who);   // never a colleague's
+  }
+  const all = await call('shift-week', people.admin, { query: { week: WEEK } });
+  assert.deepEqual(Object.keys(all.body.availability).sort(), ['p', 's']);
 });

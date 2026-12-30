@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { AuthContext } from '../AuthContext.js';
 import { AvailabilityForm } from '../schedule/AvailabilityForm.jsx';
 import { ScheduleCalendar } from '../schedule/ScheduleCalendar.jsx';
+import { AvailabilityAsk } from '../schedule/AvailabilityAsk.jsx';
 import { mondayOf, todayStr, addDays } from '../schedule/weekUtils.js';
 import MarketPrice from '../market/MarketPrice.jsx';
 
@@ -66,7 +67,12 @@ export function StreamerView({ onLogout, onSwitchToPacker }) {
 
       <div className="flex-1 w-full max-w-md mx-auto px-3 py-3 pb-28">
         {tab === 'availability' && <AvailabilityTab />}
-        {tab === 'schedule' && <ScheduleCalendar me={currentUser.id} />}
+        {tab === 'schedule' && (
+          <div className="space-y-3">
+            <AvailabilityAsk onOpen={() => setTab('availability')} />
+            <ScheduleCalendar me={currentUser.id} />
+          </div>
+        )}
         {tab === 'inventory' && <InventoryTab key={activeBrand} showToast={showToast} />}
       </div>
 

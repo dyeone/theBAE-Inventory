@@ -6,7 +6,8 @@ import { weekDays, dayName, shortDate, weekLabel, todayStr, fmtRange, fmtHours, 
 // One person's availability for one week, BY THE HOUR: a row per day, a
 // cell per hour (6am–10pm) — tap or drag to mark the hours you can work —
 // plus a note, and the shifts planned for you once the week is published.
-// Used from the streamer screen and the Schedule tab (admins, their own).
+// Used from the streamer screen, the packing bench and the Schedule tab
+// (admins, their own).
 
 const hourLabel = (h) => (h % 12 || 12) + (h >= 12 ? 'p' : 'a');
 
