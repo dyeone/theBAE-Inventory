@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
-import { AlertTriangle, Globe, ImagePlus, Loader2, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Globe, ImagePlus, Loader2, Plus, X } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
 import { api } from '../api.js';
 import { isImageFile, photoForUpload } from './media.js';
 import { useFileDrop } from './useFileDrop.js';
 import {
-  COMMON_SIZES, MAX_MERCH_PHOTOS, MAX_SIZES, MERCH_BRANDS, addSize, badgeOf, formOf, formProblem, forSaving, hasSizes, removeSize, sameForm, stockOf,
+  COMMON_COLORS, COMMON_SIZES, MAX_MERCH_PHOTOS, MERCH_BRANDS, addOption, badgeOf, cellOf, columnsOf, formOf, formProblem, formStock, forSaving,
+  hasRoomFor, removeOption, renameOption, rowsOf, sameForm, setStock,
 } from './merch.js';
 
 const field = 'w-full px-3 py-2.5 rounded-lg border border-gray-300 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500';
@@ -23,14 +24,11 @@ export function MerchSheet({ product: given, isAdmin, connected, showToast, onSa
   const roomRef = useRef(MAX_MERCH_PHOTOS - form.photos.length);
 
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
-  const setSize = (key, patch) => setForm((f) => ({ ...f, sizes: f.sizes.map((s) => (s.key === key ? { ...s, ...patch } : s)) }));
   const dirty = !sameForm(form, formOf(product));
   const problem = formProblem(form);
   const live = product?.state === 'live' || product?.state === 'changed';
   const missing = [!(Number(form.price) > 0) && 'a price', !form.photos.length && 'a photo'].filter(Boolean);
   const locked = !!busy || sending > 0;
-  const sized = hasSizes(form);
-  const used = new Set(form.sizes.map((s) => s.label.trim().toUpperCase()));
 
   const take = (p) => {
     setProduct(p);
@@ -171,32 +169,11 @@ export function MerchSheet({ product: given, isAdmin, connected, showToast, onSa
           <textarea value={form.description} disabled={!!busy} onChange={(e) => set({ description: e.target.value })} rows={3} placeholder="What buyers read on the website" className={field} />
         </label>
 
+        <Options what="colors" one="color" common={COMMON_COLORS} form={form} setForm={setForm} disabled={!!busy} />
+        <Options what="sizes" one="size" common={COMMON_SIZES} form={form} setForm={setForm} disabled={!!busy} />
         <div>
-          <Label>{sized ? 'Sizes and stock' : 'Stock'}</Label>
-          <div className="space-y-2">
-            {form.sizes.map((s) => (
-              <div key={s.key} className="flex items-center gap-2">
-                {sized && <input value={s.label} disabled={!!busy} onChange={(e) => setSize(s.key, { label: e.target.value })} maxLength={40} placeholder="Size" aria-label="Size" className={field} />}
-                <input value={s.stock} disabled={!!busy} onChange={(e) => setSize(s.key, { stock: e.target.value })} inputMode="numeric" placeholder="0" aria-label={s.label ? `Stock of ${s.label}` : 'Stock'} className={`${field} ${sized ? '!w-24 shrink-0' : '!w-32'}`} />
-                {sized && (
-                  <button type="button" disabled={!!busy} onClick={() => setForm((f) => removeSize(f, s.key))} aria-label={`Remove size ${s.label}`} className="shrink-0 p-2.5 text-gray-500 active:bg-gray-100 rounded-lg">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-          {form.sizes.length < MAX_SIZES && (
-            <div className="flex flex-wrap items-center gap-1.5 mt-2">
-              <span className="text-xs text-gray-500 mr-1">Add a size:</span>
-              {COMMON_SIZES.filter((l) => !used.has(l)).map((l) => (
-                <button key={l} type="button" disabled={!!busy} onClick={() => setForm((f) => addSize(f, l))} className="px-3 py-1.5 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100">{l}</button>
-              ))}
-              <button type="button" disabled={!!busy} onClick={() => setForm((f) => addSize(f, ''))} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-gray-300 text-sm font-semibold text-gray-800 active:bg-gray-100">
-                <Plus className="w-3.5 h-3.5" /> Other
-              </button>
-            </div>
-          )}
+          <Label>Stock</Label>
+          <StockGrid form={form} setForm={setForm} disabled={!!busy} />
           {live && <p className="text-xs text-gray-500 mt-2">Sales on the website come off these numbers by themselves.</p>}
         </div>
 
@@ -213,7 +190,7 @@ export function MerchSheet({ product: given, isAdmin, connected, showToast, onSa
               <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" /> <span className="min-w-0 break-words">{error}</span>
             </p>
           )}
-          <p className="text-xs text-gray-600">{footnote({ problem: dirty && problem, isAdmin, connected, live, missing, dirty, state: product?.state, stock: stockOf({ sizes: form.sizes.map((s) => ({ stock: Number(s.stock) || 0 })) }) })}</p>
+          <p className="text-xs text-gray-600">{footnote({ problem: dirty && problem, isAdmin, connected, live, missing, dirty, state: product?.state, stock: formStock(form) })}</p>
           <div className="flex gap-2">
             <button
               type="button" onClick={save} disabled={locked || !!problem || !dirty}
@@ -234,6 +211,76 @@ export function MerchSheet({ product: given, isAdmin, connected, showToast, onSa
         </div>
       </div>
     </Modal>
+  );
+}
+
+// The colors, or the sizes, it comes in: each a name to type over, and the
+// usual ones to tap.
+function Options({ what, one, common, form, setForm, disabled }) {
+  const used = new Set(form[what].map((o) => o.name.trim().toLowerCase()));
+  const add = (name) => setForm((f) => addOption(f, what, name));
+  const chip = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-dashed border-gray-300 text-sm font-semibold text-gray-700 active:bg-gray-100 disabled:opacity-40';
+  return (
+    <div>
+      <Label>{what === 'colors' ? 'Colors' : 'Sizes'}{!form[what].length && <Soft> · tap the ones it comes in, or leave empty</Soft>}</Label>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {form[what].map((o) => (
+          <span key={o.key} className="inline-flex items-center rounded-lg border border-emerald-500 bg-emerald-50 focus-within:ring-2 focus-within:ring-emerald-500">
+            <input
+              value={o.name} disabled={disabled} autoFocus={!o.name} maxLength={40} placeholder={`Name the ${one}`} aria-label={one === 'color' ? 'Color' : 'Size'}
+              onChange={(e) => setForm((f) => renameOption(f, what, o, e.target.value))}
+              style={{ width: `${o.name ? Math.max(3, o.name.length + 2) : 16}ch` }}
+              className="max-w-[14rem] pl-3 py-2 bg-transparent text-base sm:text-sm font-semibold text-gray-900 focus:outline-none"
+            />
+            <button type="button" disabled={disabled} onClick={() => setForm((f) => removeOption(f, what, o))} aria-label={`Remove ${o.name || `this ${one}`}`} className="p-2.5 text-gray-600">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </span>
+        ))}
+        {hasRoomFor(form, what) && (
+          <>
+            {common.filter((n) => !used.has(n.toLowerCase())).map((n) => <button key={n} type="button" disabled={disabled} onClick={() => add(n)} className={chip}>{n}</button>)}
+            <button type="button" disabled={disabled} onClick={() => add('')} className={chip}><Plus className="w-3.5 h-3.5" /> Other</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// How many there are: a row for each size, a column for each color.
+function StockGrid({ form, setForm, disabled }) {
+  const rows = rowsOf(form);
+  const columns = columnsOf(form);
+  return (
+    <div className="overflow-x-auto -mx-1 px-1 pb-1">
+      <table className="border-separate border-spacing-x-1.5 border-spacing-y-1.5 -ml-1.5">
+        {columns[0] && (
+          <thead>
+            <tr>
+              {rows[0] && <td />}
+              {columns.map((c) => <th key={c.key} scope="col" className="w-24 max-w-24 truncate text-left text-xs font-semibold text-gray-700">{c.name || '…'}</th>)}
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r?.key || 'only'}>
+              {r && <th scope="row" className="max-w-32 truncate pr-2 text-left text-sm font-semibold text-gray-800">{r.name || '…'}</th>}
+              {columns.map((c) => (
+                <td key={c?.key || 'only'}>
+                  <input
+                    value={cellOf(form, c, r).stock} disabled={disabled} inputMode="numeric" placeholder="0"
+                    aria-label={['Stock', c?.name, r?.name].filter(Boolean).join(' ')}
+                    onChange={(e) => setForm((f) => setStock(f, c, r, e.target.value))} className={`${field} !w-24`}
+                  />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

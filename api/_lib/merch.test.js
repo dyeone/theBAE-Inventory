@@ -64,16 +64,20 @@ const { handleMerch } = await import('./merch.js');
 const { pullShopifyOrders } = await import('./shopify.js');
 
 // A small store: productSet, stock with "changing from", status, channels.
-const answer = (op, v) => {
+const answer = (op, v, query) => {
   const byId = (id) => shop.products.find((p) => p.id === id);
   if (op === 'MerchSet') {
     let p = v.identifier ? byId(v.identifier.id) : null;
     if (!p) shop.products.push(p = { id: `P${++seq}`, variants: [], media: [] });
     if (v.input.status) p.status = v.input.status;
     p.title = v.input.title;
+    p.options = v.input.productOptions.map((o) => [o.name, ...o.values.map((x) => x.name)]);
+    const combos = v.input.variants.map((n) => JSON.stringify(n.optionValues));
+    assert.equal(new Set(combos).size, combos.length);
+    v.input.variants.forEach((n) => assert.deepEqual(n.optionValues.map((o) => o.optionName), v.input.productOptions.map((o) => o.name)));
     p.variants = v.input.variants.map((n) => {
       const was = p.variants.find((x) => x.id === n.id);
-      return { id: was?.id || `V${++seq}`, item: was?.item || `I${++seq}`, qty: was?.qty ?? 0, sku: n.sku, price: n.price, option: n.optionValues[0] };
+      return { id: was?.id || `V${++seq}`, item: was?.item || `I${++seq}`, qty: was?.qty ?? 0, sku: n.sku, price: n.price, option: n.optionValues[0], options: n.optionValues.map((o) => o.name).join(' / ') };
     });
     if (v.input.files) p.media = v.input.files.map((f) => f.id || `M${++seq}`);
     return { productSet: { userErrors: [], product: { id: p.id, status: p.status, variants: { nodes: p.variants.map((x) => ({ id: x.id, sku: x.sku, inventoryItem: { id: x.item } })) }, media: { nodes: p.media.map((id) => ({ id })) } } } };
@@ -87,7 +91,7 @@ const answer = (op, v) => {
     return { inventorySetQuantities: { userErrors: [] } };
   }
   if (op === 'St') { byId(v.product.id).status = v.product.status; return { productUpdate: { product: v.product, userErrors: [] } }; }
-  if (op === 'MerchStock') return { nodes: v.ids.map((id) => { const p = byId(id); return p ? { id, status: p.status, variants: { nodes: p.variants.map((x) => ({ id: x.id, inventoryItem: { inventoryLevel: { quantities: [{ quantity: x.qty }] } } })) } } : null; }) };
+  if (op === 'MerchStock') return { nodes: v.ids.map((id) => { const p = byId(id); return p ? { id, status: p.status, variants: { nodes: p.variants.slice(0, Number(query.match(/variants\(first: (\d+)/)[1])).map((x) => ({ id: x.id, inventoryItem: { inventoryLevel: { quantities: [{ quantity: x.qty }] } } })) } } : null; }) };
   if (op === 'Labels') { byId(v.id).tags = v.tags; return { tagsRemove: { userErrors: [] }, tagsAdd: { userErrors: [] } }; }
   if (op === 'Pub') { byId(v.id).on = v.input.length; return { publishablePublish: { userErrors: shop.refuse ? [{ message: 'no' }] : [] } }; }
   if (op === 'Orders') return { orders: { nodes: copy(shop.orders), pageInfo: { hasNextPage: false } } };
@@ -97,7 +101,7 @@ const fetchMock = mock.method(globalThis, 'fetch', async (_url, { body }) => {
   const { query, variables } = JSON.parse(body);
   const op = query.match(/(?:query|mutation)\s+(\w+)/)?.[1] || '';
   shop.ops.push(op);
-  const data = answer(op, variables);
+  const data = answer(op, variables, query);
   if (!data) assert.fail(`Unexpected request to the store: ${op || query}`);
   return new Response(JSON.stringify({ data }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 });
@@ -234,6 +238,61 @@ test('size mistakes are refused', async () => {
   await assert.rejects(saveNew({ sizes: [{ label: 'S', stock: 1 }, { label: 's', stock: 1 }] }), denied(400, /same name/));
   await assert.rejects(saveNew({ sizes: [{ label: 'S', stock: 1 }, { label: '', stock: 1 }] }), denied(400, /needs a name/));
   assert.deepEqual((await saveNew({ photos: ['https://elsewhere.test/x.jpg'] })).photos, []);
+});
+
+const each = (...list) => list.map(([color, label, stock, old]) => ({ color, label, stock, ...(old ? { id: old.id, seen: old.stock } : {}) }));
+
+test('colors and sizes go up as two choices, each pair with its own stock', async () => {
+  const p = await goLive({ sizes: each(['White', 'S', 1], ['White', 'M', 2], ['Black', 'S', 3], ['black', 'M', 4]) });
+  const [up] = shop.products;
+  assert.deepEqual(up.options, [['Color', 'White', 'Black'], ['Size', 'S', 'M']]);
+  assert.deepEqual(up.variants.map((v) => [v.sku, v.options, v.qty]), [
+    ['MERCH-1-WHITE-S', 'White / S', 1], ['MERCH-1-WHITE-M', 'White / M', 2], ['MERCH-1-BLACK-S', 'Black / S', 3], ['MERCH-1-BLACK-M', 'Black / M', 4],
+  ]);
+  assert.equal(p.state, 'live');
+  up.variants[2].qty = 1;   // two black S sold
+  assert.deepEqual((await list(true))[0].sizes.map((s) => s.stock), [1, 2, 1, 4]);
+});
+
+test('colors without sizes', async () => {
+  await goLive({ sizes: each(['White', '', 5], ['Black', '', 6]) });
+  assert.deepEqual(shop.products[0].options, [['Color', 'White', 'Black']]);
+  assert.deepEqual(shop.products[0].variants.map((v) => [v.sku, v.qty]), [['MERCH-1-WHITE', 5], ['MERCH-1-BLACK', 6]]);
+});
+
+test('a color added to a live shirt keeps what was already there', async () => {
+  const p = await goLive();
+  const ids = shop.products[0].variants.map((v) => v.id);
+  const [s, m] = p.sizes;
+  const saved = (await call('merch-save', { no: 1, rev: p.rev, product: shirt({ sizes: each(['Black', 'S', 4, s], ['Black', 'M', 6, m], ['White', 'S', 7], ['White', 'M', 8]) }) })).product;
+  assert.equal(saved.state, 'changed');
+  assert.equal((await call('merch-publish', { no: 1, rev: saved.rev })).product.state, 'live');
+  const [up] = shop.products;
+  assert.deepEqual(up.variants.slice(0, 2).map((v) => v.id), ids);
+  assert.deepEqual(up.variants.map((v) => [v.sku, v.options, v.qty]), [
+    ['MERCH-1-S', 'Black / S', 4], ['MERCH-1-M', 'Black / M', 6], ['MERCH-1-WHITE-S', 'White / S', 7], ['MERCH-1-WHITE-M', 'White / M', 8],
+  ]);
+});
+
+test('before it has been up, a color added later is in every SKU', async () => {
+  const p = await saveNew();
+  const saved = (await call('merch-save', { no: 1, rev: p.rev, product: shirt({ sizes: each(['Black', 'S', 4, p.sizes[0]], ['Black', 'M', 6, p.sizes[1]]) }) })).product;
+  assert.deepEqual(saved.sizes.map((s) => [s.id, s.sku]), [[p.sizes[0].id, 'MERCH-1-BLACK-S'], [p.sizes[1].id, 'MERCH-1-BLACK-M']]);
+});
+
+test('color mistakes are refused', async () => {
+  await assert.rejects(saveNew({ sizes: each(['White', 'S', 1], ['', 'S', 1]) }), denied(400, /Every color needs a name/));
+  await assert.rejects(saveNew({ sizes: each(['White', 'S', 1], ['white', 's', 1]) }), denied(400, /same name/));
+  await assert.rejects(saveNew({ sizes: Array.from({ length: 51 }, (_, i) => ({ color: `C${i}`, label: '', stock: 1 })) }), denied(400, /most is 50/));
+});
+
+test('many colors and sizes are read back in full', async () => {
+  await goLive({ sizes: ['A', 'B', 'C', 'D'].flatMap((c) => ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL'].map((l) => ({ color: c, label: l, stock: 2 }))) });
+  await goLive();
+  shop.products[0].variants[27].qty = 1;
+  shop.products[1].variants[1].qty = 5;
+  const [small, big] = await list(true);
+  assert.deepEqual([big.sizes[27].stock, small.sizes[1].stock], [1, 5]);
 });
 
 test('a merch line in an order goes in the box as merch, not as a missing plant', async () => {

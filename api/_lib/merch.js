@@ -2,10 +2,11 @@
 // 2026-12-29: "under the website section, create the merch section, and sync
 // to shopify"). BAE only.
 //
-// Unlike a plant (a one-off) a merch product has stock, in sizes. Each is one
+// Unlike a plant (a one-off) a merch product has stock, in colors and sizes:
+// `sizes` has one entry for each color in each size. Each product is one
 // app_settings row, `merch:<brand>:<no>`:
 //   { no, name, description, brand, price, photos: [url], rev, deletedAt?,
-//     sizes: [{ id, label, sku, stock }],       one with no label = no sizes
+//     sizes: [{ id, label, color, sku, stock }],   '' = it doesn't come in sizes / colors
 //     shopify: { productId, status, fp, sizes: { [size id]: { variantId, inventoryItemId, qty } }, … } }
 //
 // The same rule as plants: NOTHING GOES UP OR CHANGES on the store until an
@@ -29,7 +30,8 @@ const NS = 'merch:';
 // As thebae.live's merch page spells them.
 export const MERCH_BRANDS = ['theBAE', 'BoyGardening'];
 const MAX_PHOTOS = 10;
-const MAX_SIZES = 20;
+// Colors × sizes. Each one's stock is its own request when it goes up.
+const MAX_SIZES = 50;
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -70,10 +72,19 @@ async function change(brandId, no, user, fn) {
 
 // ─── the product ────────────────────────────────────────────────────────────
 
+const isPlain = (p) => p.sizes.length === 1 && !p.sizes[0].label && !p.sizes[0].color;
+const nameOf = (s) => [s.color, s.label].filter(Boolean).join(' / ');   // as Shopify writes it
+
 const skuPart = (label) => label.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 20);
 
+// "black" next to "Black" is the same color.
+function sameSpelling(names) {
+  const first = new Map();
+  return names.map((n) => { const k = n.toLowerCase(); if (!first.has(k)) first.set(k, n); return first.get(k); });
+}
+
 // What the form sent, on top of what's stored (null for a new one). A size
-// keeps its id and SKU for good. Its stock comes as { stock, seen }: the
+// keeps its id for good, and its SKU once it has been on the store. Its stock comes as { stock, seen }: the
 // person changed it from `seen`, so a sale meanwhile isn't undone.
 export function cleanMerch(input, prev, no) {
   const name = text(input?.name, 120);
@@ -84,22 +95,30 @@ export function cleanMerch(input, prev, no) {
   const photos = [...new Set((Array.isArray(input?.photos) ? input.photos : []).filter((u) => typeof u === 'string' && home && u.startsWith(home)))];
   if (photos.length > MAX_PHOTOS) throw fail(400, `The most is ${MAX_PHOTOS} photos`);
   const list = Array.isArray(input?.sizes) && input.sizes.length ? input.sizes : [{ label: '', stock: 0 }];
-  if (list.length > MAX_SIZES) throw fail(400, `The most is ${MAX_SIZES} sizes`);
-  const labels = list.map((s) => text(s?.label, 40));
-  if (list.length > 1 && labels.some((l) => !l)) throw fail(400, 'Every size needs a name');
-  if (new Set(labels.map((l) => l.toLowerCase())).size !== labels.length) throw fail(400, 'Two sizes have the same name');
+  if (list.length > MAX_SIZES) throw fail(400, `The most is ${MAX_SIZES} (colors × sizes)`);
   const had = new Map((prev?.sizes || []).map((s) => [s.id, s]));
   const kept = list.map((s) => had.get(s?.id) || null);
   if (new Set(kept.filter(Boolean)).size !== kept.filter(Boolean).length) throw fail(400, 'A size came twice');
-  const taken = new Set((prev?.sizes || []).map((s) => s.sku));
+  const labels = sameSpelling(list.map((s) => text(s?.label, 40)));
+  // A screen from before there were colors doesn't send any: they stay.
+  const colors = sameSpelling(list.map((s, i) => text(s?.color ?? kept[i]?.color, 40)));
+  if (colors.some(Boolean) && colors.some((c) => !c)) throw fail(400, 'Every color needs a name');
+  if (labels.some(Boolean) && labels.some((l) => !l)) throw fail(400, 'Every size needs a name');
+  if (new Set(list.map((_, i) => JSON.stringify([colors[i], labels[i]]))).size !== list.length) {
+    throw fail(400, colors[0] ? 'Two colors or sizes have the same name' : 'Two sizes have the same name');
+  }
+  const wasUp = !!prev?.shopify?.productId;
+  const taken = new Set(wasUp ? prev.sizes.map((s) => s.sku) : []);
   const sizes = list.map((s, i) => {
     const old = kept[i];
-    if (old) return { ...old, label: labels[i], stock: count(old.stock + count(s.stock) - count(s.seen ?? old.stock)) };
-    const base = [`MERCH-${no}`, skuPart(labels[i])].filter(Boolean).join('-');
+    const stock = old ? count(old.stock + count(s.stock) - count(s.seen ?? old.stock)) : count(s.stock);
+    const is = { label: labels[i], color: colors[i], stock };
+    if (old && wasUp) return { ...old, ...is };
+    const base = [`MERCH-${no}`, skuPart(colors[i]), skuPart(labels[i])].filter(Boolean).join('-');
     let sku = base;
     for (let n = 2; taken.has(sku); n++) sku = `${base}-${n}`;
     taken.add(sku);
-    return { id: newId(), label: labels[i], sku, stock: count(s.stock) };
+    return { id: old?.id || newId(), ...is, sku };
   });
   return {
     ...(prev || {}),
@@ -115,7 +134,7 @@ export function cleanMerch(input, prev, no) {
 }
 
 const fingerprint = (p) => crypto.createHash('sha1')
-  .update(JSON.stringify([p.name, p.description, p.brand, p.price, p.photos, p.sizes.map((s) => [s.id, s.label, s.sku])]))
+  .update(JSON.stringify([p.name, p.description, p.brand, p.price, p.photos, p.sizes.map((s) => [s.id, s.label, s.color, s.sku])]))
   .digest('hex').slice(0, 16);
 
 export const missingOf = (p) => [!(p.price > 0) && 'a price', !p.photos.length && 'a photo'].filter(Boolean);
@@ -143,10 +162,14 @@ async function storeStock(cfg, state, products) {
   const out = new Map();
   if (!up.length) return out;
   const locationId = await ensureLocation(cfg, state);
-  for (let k = 0; k < up.length; k += 8) {
-    const ask = up.slice(k, k + 8);
+  // Shopify limits what one request may read: a few at a time, fewer when
+  // they come in many colors and sizes.
+  const many = (p) => Math.max(p.sizes.length, Object.keys(p.shopify.sizes || {}).length) > 20;
+  const groups = [[up.filter((p) => !many(p)), 20, 8], [up.filter(many), MAX_SIZES, 3]];
+  const asks = groups.flatMap(([list, first, step]) => Array.from({ length: Math.ceil(list.length / step) }, (_, i) => ({ first, ask: list.slice(i * step, (i + 1) * step) })));
+  for (const { first, ask } of asks) {
     const d = await gql(cfg, `query MerchStock($ids: [ID!]!, $loc: ID!) {
-      nodes(ids: $ids) { ... on Product { id status variants(first: ${MAX_SIZES}) { nodes { id inventoryItem {
+      nodes(ids: $ids) { ... on Product { id status variants(first: ${first}) { nodes { id inventoryItem {
         inventoryLevel(locationId: $loc) { quantities(names: ["available"]) { quantity } }
       } } } } }
     }`, { ids: ask.map((p) => p.shopify.productId), loc: locationId });
@@ -194,15 +217,15 @@ async function refresh(cfg, state, brandId, products, user) {
   return out;
 }
 
-const NO_SIZE = { option: 'Title', value: 'Default Title' };   // Shopify's own way of saying "no options"
+// What a buyer picks: [option, how one of `sizes` answers it].
+const optionsOf = (p) => (isPlain(p) ? [['Title', () => 'Default Title']]   // Shopify's own way of saying "no options"
+  : [p.sizes[0].color && ['Color', (s) => s.color], p.sizes[0].label && ['Size', (s) => s.label]].filter(Boolean));
 
-// Name, text, price, photos and sizes, as one call: it makes the product (a
+// Name, text, price, photos, colors and sizes, as one call: it makes the product (a
 // draft) or changes it, and drops sizes and photos that aren't here any more.
 async function writeProduct(cfg, p) {
   const sh = p.shopify || {};
-  const plain = p.sizes.length === 1 && !p.sizes[0].label;
-  const option = plain ? NO_SIZE.option : 'Size';
-  const value = (s) => (plain ? NO_SIZE.value : s.label);
+  const options = optionsOf(p);
   const files = sh.photos || {};   // url → the file Shopify made of it
   const samePhotos = JSON.stringify(sh.photoUrls || []) === JSON.stringify(p.photos);
   const d = await gql(cfg, `mutation MerchSet($input: ProductSetInput!, $identifier: ProductSetIdentifiers) {
@@ -218,10 +241,10 @@ async function writeProduct(cfg, p) {
       productType: 'Merch',
       ...(sh.productId ? {} : { status: 'DRAFT' }),
       ...(samePhotos ? {} : { files: p.photos.map((url) => (files[url] ? { id: files[url] } : { originalSource: url, contentType: 'IMAGE', alt: p.name })) }),
-      productOptions: [{ name: option, position: 1, values: p.sizes.map((s) => ({ name: value(s) })) }],
+      productOptions: options.map(([name, of], i) => ({ name, position: i + 1, values: [...new Set(p.sizes.map(of))].map((v) => ({ name: v })) })),
       variants: p.sizes.map((s, i) => ({
         ...(sh.sizes?.[s.id]?.variantId ? { id: sh.sizes[s.id].variantId } : {}),
-        optionValues: [{ optionName: option, name: value(s) }],
+        optionValues: options.map(([name, of]) => ({ optionName: name, name: of(s) })),
         position: i + 1,
         sku: s.sku,
         price: p.price.toFixed(2),
@@ -237,7 +260,7 @@ async function writeProduct(cfg, p) {
   const sizes = {};
   for (const s of p.sizes) {
     const v = bySku.get(s.sku);
-    if (!v?.inventoryItem?.id) throw fail(502, `Shopify didn't save ${s.label || 'the product'} — try again`);
+    if (!v?.inventoryItem?.id) throw fail(502, `Shopify didn't save ${nameOf(s) || 'the product'} — try again`);
     const was = sh.sizes?.[s.id];
     sizes[s.id] = { variantId: v.id, inventoryItemId: v.inventoryItem.id, qty: was?.variantId === v.id ? was.qty : null };
   }
@@ -272,7 +295,7 @@ async function putUp(cfg, state, brandId, no, rev, user) {
     const r = await setQuantity(cfg, state, at().inventoryItemId, s.stock, at().qty);
     if (r.stale) {
       await refresh(cfg, state, brandId, [p], user);
-      throw fail(409, `${s.label || 'It'} sold on the website just now — check the stock and confirm again`);
+      throw fail(409, `${nameOf(s) || 'It'} sold on the website just now — check the stock and confirm again`);
     }
     sh = { ...sh, sizes: { ...sh.sizes, [s.id]: { ...at(), qty: s.stock } } };
     await keep(sh);
