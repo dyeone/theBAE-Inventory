@@ -100,6 +100,12 @@ const answer = (op, v, query) => {
     if (!bad.length) byId(v.id).fields = v.fields.map((f) => [f.key, f.value]);
     return { tagsRemove: { userErrors: [] }, tagsAdd: { userErrors: [] }, ...(v.hasFields ? { metafieldsSet: { userErrors: bad } } : {}) };
   }
+  if (op === 'Colls') return { collections: { nodes: copy(shop.collections) } };
+  if (op === 'Join') {
+    if (shop.refuseJoin) return { productUpdate: { product: null, userErrors: [{ message: 'not allowed' }] } };
+    byId(v.product.id).collections = v.product.collectionsToJoin;
+    return { productUpdate: { product: { id: v.product.id }, userErrors: [] } };
+  }
   if (op === 'Pub') { byId(v.id).on = v.input.length; return { publishablePublish: { userErrors: shop.refuse ? [{ message: 'no' }] : [] } }; }
   if (op === 'Orders') return { orders: { nodes: copy(shop.orders), pageInfo: { hasNextPage: false } } };
   return null;
@@ -119,7 +125,7 @@ beforeEach(() => {
   db = { app_settings: [{ id: 'shopify:bae', data: {
     locationId: 'L1', channels: [{ id: 'C1', title: 'Online Store' }, { id: 'C2', title: 'Shop' }], channelsAt: now(), labelFields: {}, labelFieldsAt: now(),
   } }] };
-  shop = { products: [], ops: [], orders: [] };
+  shop = { products: [], ops: [], orders: [], collections: [{ id: 'COL-P', title: 'Plants', handle: 'frontpage' }, { id: 'COL-M', title: 'Merch', handle: 'merch' }] };
 });
 
 const admin = { displayName: 'Ada', roles: ['admin'] };
@@ -348,4 +354,27 @@ test('a merch line in an order goes in the box as merch, not as a missing plant'
   const { needsTag } = await import('../../src/packing/tagList.js');
   assert.equal(isOpenPlantLine(row), false);
   assert.equal(needsTag({ ...row, salePrice: 150 }), false);
+});
+
+test('merch goes in the Merch collection once; without it, it is live and says why', async () => {
+  const p = await goLive();
+  assert.deepEqual([shop.products[0].collections, p.error], [['COL-M'], null]);
+  const sizes = p.sizes.map((s) => ({ ...s, seen: s.stock }));
+  const edited = (await call('merch-save', { no: 1, rev: p.rev, product: shirt({ name: 'New name', sizes }) })).product;
+  await call('merch-publish', { no: 1, rev: edited.rev });
+  assert.equal(shop.ops.filter((o) => o === 'Join').length, 1);
+  shop.refuseJoin = true;
+  const second = await goLive({ name: 'Mug' });
+  assert.equal(second.state, 'live');
+  assert.match(second.error, /It's live, but not in Shopify's Merch collection: .*not allowed/);
+  shop.refuseJoin = false;
+  assert.equal((await call('merch-publish', { no: 2, rev: second.rev })).product.error, null);
+  assert.deepEqual(shop.products[1].collections, ['COL-M']);
+});
+
+test('no Merch collection in the store: said on the product, which is live', async () => {
+  shop.collections = [];
+  const p = await goLive();
+  assert.equal(p.state, 'live');
+  assert.match(p.error, /It's live, but Shopify has no "Merch" collection/);
 });
