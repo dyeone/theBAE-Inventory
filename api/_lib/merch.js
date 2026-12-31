@@ -23,7 +23,7 @@ import { supabase, newId, hasRole, runsForSale } from './supabase.js';
 import { PHOTO_BUCKET, photoPublicUrl } from './itemPhotos.js';
 import {
   shopifyConfig, withStore, loadState, gql, userErrorText, ensureLocation, setQuantity, setStatus,
-  labelFields, labelsOf, labelsBehind, applyLabels, salesChannels, missingChannels, publishOn, paragraphs,
+  labelFields, labelsOf, labelsBehind, applyLabels, storeCollections, joinCollection, noCollection, salesChannels, missingChannels, publishOn, paragraphs,
 } from './shopify.js';
 
 const NS = 'merch:';
@@ -314,6 +314,15 @@ async function putUp(cfg, state, brandId, no, rev, user) {
   if (sh.status !== 'ACTIVE') { await setStatus(cfg, sh.productId, 'ACTIVE'); sh = { ...sh, status: 'ACTIVE' }; }
   const channels = missingChannels(sh, await salesChannels(cfg, state), state);
   if (channels.length) await publishOn(cfg, state, sh, channels);
+  // Into the store's Merch collection. It stays live if that fails, and
+  // says so; making it live again tries again.
+  try {
+    const { merch } = await storeCollections(cfg, state);
+    if (!merch) throw fail(502, `It's live, but ${noCollection('Merch')}`);
+    if (sh.collection !== merch.id) await joinCollection(cfg, sh, merch);
+  } catch (e) {
+    sh.error = [sh.error, e.message].filter(Boolean).join(' · ');
+  }
   delete sh.unfinished;
   return keep({ ...sh, fp: fingerprint(p) });
 }

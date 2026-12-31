@@ -201,7 +201,7 @@ async function releaseLock(brandId, owner) {
 
 // What was looked up about the store itself, kept for next time.
 const lookedUp = (state) => Object.fromEntries(
-  ['locationId', 'publicationId', 'channels', 'channelsAt', 'labelFields', 'labelFieldsAt'].map((k) => [k, state[k] || null]),
+  ['locationId', 'publicationId', 'channels', 'channelsAt', 'labelFields', 'labelFieldsAt', 'collections', 'collectionsAt'].map((k) => [k, state[k] || null]),
 );
 
 // Run something on the store under the brand's lock, waiting out a sync
@@ -496,6 +496,38 @@ export async function applyLabels(cfg, sh, labels) {
   });
   if (refused.length) throw Object.assign(fail(502, `Shopify species and brand: ${userErrorText(refused)}`), { onlyFields: true });
   sh.labels = { tags: labels.tags, key: labels.key };
+}
+
+// ─── collections (BAE) ──────────────────────────────────────────────────────
+//
+// Every plant goes in the store's Plants collection and all merch in Merch
+// (operator, 2026-12-31), as part of making it live. The collections are the
+// store's own, found by name — never made here — and looked up again every 10
+// minutes. sh.collection = the one we put it in, so a listing someone takes
+// out by hand in Shopify isn't put back.
+export function collectionsOf(nodes) {
+  const out = {};
+  for (const [kind, title] of [['plants', 'Plants'], ['merch', 'Merch']]) {
+    const c = (nodes || []).find((n) => plainWord(n?.title) === kind) || (nodes || []).find((n) => n?.handle === kind);
+    if (c) out[kind] = { id: c.id, title: c.title || title };
+  }
+  return out;
+}
+export async function storeCollections(cfg, state) {
+  if (state.collections && Date.now() - Date.parse(state.collectionsAt || 0) < FIELDS_EVERY_MS) return state.collections;
+  const d = await gql(cfg, 'query Colls { collections(first: 250) { nodes { id title handle } } }');
+  state.collections = collectionsOf(d?.collections?.nodes);
+  state.collectionsAt = new Date().toISOString();
+  return state.collections;
+}
+export const noCollection = (title) => `Shopify has no "${title}" collection — add one with that name there`;
+export async function joinCollection(cfg, sh, collection) {
+  const d = await gql(cfg, `mutation Join($product: ProductUpdateInput!) {
+    productUpdate(product: $product) { product { id } userErrors { field message } }
+  }`, { product: { id: sh.productId, collectionsToJoin: [collection.id] } });
+  const ue = userErrorText(d?.productUpdate?.userErrors);
+  if (ue) throw fail(502, `It's live, but not in Shopify's ${collection.title} collection: ${ue}`);
+  sh.collection = collection.id;
 }
 
 // Up to 10 photos + 5 videos per plant; room to spare for strays.
@@ -868,6 +900,7 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
     // the store's fields the tags still go.
     const labelNotes = new Set();
     let labelsOfItem = null;
+    let plants = null;   // the Plants collection
     if (brandId === 'bae' && !stockOnly) {
       const { data: sellers, error } = await supabase.from('sellers').select('id, name').eq('brandId', brandId);
       if (!error) {
@@ -877,6 +910,13 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
           return state.labelFields || (publish ? {} : null);
         });
         if (fields) labelsOfItem = (item) => labelsFor(item, sellerById, fields);
+      }
+      try {
+        plants = (await storeCollections(cfg, state)).plants || null;
+        if (!plants) labelNotes.add(noCollection('Plants'));
+      } catch (e) {
+        labelNotes.add(`Couldn't look up the collections — ${e.message}`);
+        plants = state.collections?.plants || null;
       }
     }
 
@@ -928,7 +968,8 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
         || (channels ? missingChannels(sh, channels, state).length > 0 : !publishedTo(sh, state).length)
         || mediaBehind(item, sh)
         || sh.price !== priceOf(item) || sh.sku !== item.sku
-        || (!!labels && labelsBehind(sh, labels));
+        || (!!labels && labelsBehind(sh, labels))
+        || (!!plants && sh.collection !== plants.id);
       else if (want === 'sold-out') needs = true; // also correct external cancellation restocks
       else if (want === 'paused') needs = listed && sh.status !== 'DRAFT' && sh.status !== 'ARCHIVED';
       else needs = listed && sh.status !== 'ARCHIVED';
@@ -1042,17 +1083,25 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
         sh.errorAt = new Date().toISOString();
         errors.push({ id: item.id, sku: item.sku, error: sh.error });
       }
-      // Last, and on its own: a listing that's up stays up if its species and
-      // brand don't take — confirming it again tries them again.
+      // Last, and on their own: a listing that's up stays up if its species,
+      // brand or collection don't take — confirming it again tries them again.
       if (publish && want === 'active' && sh.status === 'ACTIVE' && !sh.error) {
         const labels = labelsOfItem?.(item);
-        if (labels && labelsBehind(sh, labels)) {
-          try { await applyLabels(cfg, sh, labels); } catch (e) {
+        const failed = [];
+        for (const step of [
+          labels && labelsBehind(sh, labels) && (() => applyLabels(cfg, sh, labels)),
+          plants && sh.collection !== plants.id && (() => joinCollection(cfg, sh, plants)),
+        ]) {
+          if (!step) continue;
+          try { await step(); } catch (e) {
             if (e.global) streak += 1;
-            sh.error = String(e.message || e).slice(0, 300);
-            sh.errorAt = new Date().toISOString();
-            errors.push({ id: item.id, sku: item.sku, error: sh.error });
+            failed.push(String(e.message || e));
           }
+        }
+        if (failed.length) {
+          sh.error = failed.join(' · ').slice(0, 300);
+          sh.errorAt = new Date().toISOString();
+          errors.push({ id: item.id, sku: item.sku, error: sh.error });
         }
         if (!sh.error) { delete sh.pending; publishedIds.push(item.id); }
       }

@@ -490,6 +490,11 @@ function labelAnswer(state, operation, variables) {
     if (state.fieldsDown) return { errors: [{ message: 'Fields unavailable' }] };
     return { data: { metafieldDefinitions: { nodes: copy(state.fields || []) } } };
   }
+  if (operation === 'Colls') return { data: { collections: { nodes: copy(state.collections || []) } } };
+  if (operation === 'Join') {
+    if (!state.refuseJoin) (state.joined ||= []).push([variables.product.id, ...variables.product.collectionsToJoin]);
+    return { data: { productUpdate: { product: { id: variables.product.id }, userErrors: state.refuseJoin ? [{ message: 'not allowed' }] : [] } } };
+  }
   if (operation !== 'Labels') return null;
   if (state.refuseLabels) return { data: { tagsRemove: { userErrors: [] }, tagsAdd: { userErrors: [{ message: 'Tags refused' }] } } };
   const p = (state.store ||= {})[variables.id] ||= { tags: [], fields: {} };
@@ -750,13 +755,15 @@ test('a legacy sale archive respects a manual Shopify draft during zeroing', asy
 
 // ─── Species + brand on every BAE listing ────────────────────────────────────
 const FIELD = (name, over = {}) => ({ name, namespace: 'custom', key: name.toLowerCase(), type: { name: 'single_line_text_field' }, validations: [], ...over });
-const ONLINE = { publishedTo: [PUB(1), PUB(2), PUB(3), PUB(4)] };
+const COLLECTIONS = [{ id: 'COL-M', title: 'Merch', handle: 'merch' }, { id: 'COL-P', title: 'Plants', handle: 'frontpage' }];
+const ONLINE = { publishedTo: [PUB(1), PUB(2), PUB(3), PUB(4)], collection: 'COL-P' };
 const P1 = 'gid://shopify/Product/1';
 function labelScenario(over = {}, fields = [FIELD('Species'), FIELD('Brand')]) {
   const state = channelScenario(ONLINE);
   Object.assign(state.tables.inventory_items[0], { variety: 'Anthurium', ...over });
   state.tables.sellers = [{ id: 's1', brandId: 'bae', name: 'Sunny spot' }];
   state.fields = fields;
+  state.collections = COLLECTIONS;
   state.store = { [P1]: { tags: ['plant-inventory', 'C58', 'Rare'], fields: {} } };
   return state;
 }
@@ -769,7 +776,7 @@ test('a listing already up gets its species and brand, once; Others is theBAE', 
   assert.deepEqual(state.store[P1], { tags: ['plant-inventory', 'C58', 'Rare', 'Anthurium', 'theBAE'], fields: { 'custom.species': 'Anthurium', 'custom.brand': 'theBAE' } });
   assert.equal(shopState(state).lastError, null);
   // Nothing else about the listing is touched, and a second sync asks nothing.
-  assert.deepEqual(state.requests.map((r) => r.operation).filter((o) => !['Pubs', 'Fields', 'Exist'].includes(o)), ['Labels']);
+  assert.deepEqual(state.requests.map((r) => r.operation).filter((o) => !['Pubs', 'Fields', 'Colls', 'Exist'].includes(o)), ['Labels']);
   state.requests = [];
   await reconcile(state);
   assert.deepEqual(quiet(state), []);
@@ -845,7 +852,7 @@ test('a listing whose labels are refused stays up, is marked, and is tried again
 });
 
 // ─── Nothing goes on the website, or changes there, by itself ────────────────
-const quiet = (state) => state.requests.map((r) => r.operation).filter((o) => !['Pubs', 'Fields', 'Exist'].includes(o));
+const quiet = (state) => state.requests.map((r) => r.operation).filter((o) => !['Pubs', 'Fields', 'Colls', 'Exist'].includes(o));
 
 test('no automatic sync puts a plant up, whatever state its listing is in', async () => {
   for (const shopify of [
@@ -1119,4 +1126,43 @@ test('sales the app hasn\'t read yet are never sold twice', async () => {
   const more = scenario({ items: [{ ...several(4), quantity: 6 }] });
   await storePass(more, { stock: 5, publish: true });
   assert.equal(more.stock, 6);
+});
+
+// ─── the Plants collection ──────────────────────────────────────────────────
+
+test('a plant made live goes in the Plants collection, once', async () => {
+  const state = scenario({ items: [{ ...several(1), shopify: null }] });
+  state.collections = COLLECTIONS;
+  assert.deepEqual((await stockPass(state, { publish: true })).errors, []);
+  assert.deepEqual(state.joined, [['gid://shopify/Product/new', 'COL-P']]);
+  await stockPass(state, { publish: true });
+  assert.equal(state.joined.length, 1);
+});
+
+test('one already live waits to be confirmed before it is put in the collection', async () => {
+  const state = channelScenario(ONLINE);
+  state.collections = COLLECTIONS;
+  await reconcile(state, [], { publish: true });   // everything but the collection up to date
+  const sh = () => state.tables.inventory_items[0].shopify;
+  delete sh().collection; state.joined = [];
+  await reconcile(state, [], { publish: false });
+  assert.deepEqual([state.joined, sh().pending], [[], true]);
+  const result = await reconcile(state);
+  assert.deepEqual([result.errors, state.joined, sh().pending], [[], [['gid://shopify/Product/1', 'COL-P']], undefined]);
+});
+
+test('a refused or missing collection never holds a listing back', async () => {
+  const state = channelScenario(ONLINE);
+  Object.assign(state, { collections: COLLECTIONS, refuseJoin: true });
+  delete state.tables.inventory_items[0].shopify.collection;
+  assert.match((await reconcile(state)).errors[0].error, /It's live, but not in Shopify's Plants collection: .*not allowed/);
+  assert.equal(state.tables.inventory_items[0].shopify.status, 'ACTIVE');
+  state.refuseJoin = false;
+  assert.deepEqual((await reconcile(state)).errors, []);
+  assert.equal(state.joined.length, 1);
+
+  const none = channelScenario({ publishedTo: ONLINE.publishedTo });
+  assert.deepEqual((await reconcile(none)).errors, []);
+  assert.equal(none.tables.inventory_items[0].shopify.pending, undefined);
+  assert.match(none.tables.app_settings.find((r) => r.id === 'shopify:bae').data.lastError, /no "Plants" collection/);
 });
