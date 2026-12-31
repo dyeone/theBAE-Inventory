@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { facebookPost, listBadge, listOf, listsFor, shopifyBadge } from './pools.js';
+import { facebookPost, listBadge, listOf, listsFor, needsOf, shopifyBadge } from './pools.js';
 import { publishAll, pushAllQuestion } from './publish.js';
 
 const up = { productId: 'p', status: 'ACTIVE', qty: 1, price: '40.00', photoUrls: ['a'], publishedTo: ['x'] };
 const plant = (over = {}) => ({ salePool: 'shopify', status: 'available', listingPrice: 40, photoUrls: ['a'], shopify: null, ...over });
 const badge = (i, paused = []) => { const b = shopifyBadge(i, new Set(paused), true); return [b.label, !!b.confirm]; };
+
+test('a website plant needs a photo and a price, not a video', () => {
+  assert.deepEqual(needsOf(plant()), []);
+  assert.deepEqual(needsOf(plant({ salePool: 'boygardening' })), []);
+  assert.deepEqual(needsOf(plant({ photoUrls: [], listingPrice: null })), ['photo', 'price']);
+  assert.deepEqual(needsOf(plant({ salePool: 'palmstreet' })), ['video']);
+});
 
 test('a website plant says it is not live until it is confirmed', () => {
   assert.deepEqual(badge(plant()), ['Not live', true]);

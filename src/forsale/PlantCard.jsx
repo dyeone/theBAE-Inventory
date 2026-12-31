@@ -1,5 +1,5 @@
 import { Camera, Video, CalendarDays, Images, Loader2, Globe, Check, StickyNote } from 'lucide-react';
-import { money, readiness, listBadge, photosOf, videosOf, eventStyle } from './pools.js';
+import { money, needsOf, listBadge, photosOf, videosOf, eventStyle } from './pools.js';
 
 const TONE = {
   ok: 'bg-green-600 text-white',
@@ -17,7 +17,7 @@ const TONE = {
 // labels: { species, brand } its listing on the store carries, or null.
 // confirmed: the CEO confirmed its name, price and event (confirm.js).
 export function PlantCard({ item, event, pausedSaleIds, shopifyConnected, selecting, selected, uploading, confirmed, labels, onClick }) {
-  const missing = readiness(item);
+  const missing = needsOf(item);
   const shots = photosOf(item);
   const photoCount = shots.length;
   const videoCount = videosOf(item).length;

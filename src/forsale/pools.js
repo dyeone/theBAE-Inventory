@@ -144,6 +144,9 @@ export function readiness(item) {
   if (!priced(item)) missing.push('price');
   return missing;
 }
+// What its card asks for. A website listing goes live without a video
+// (operator, 2026-12-31), so there it isn't called missing.
+export const needsOf = (item) => readiness(item).filter((m) => m !== 'video' || !(onWebsite(item) || item.salePool === ON_BOYGARDENING));
 
 export const money = (n) => {
   const v = Number(n);

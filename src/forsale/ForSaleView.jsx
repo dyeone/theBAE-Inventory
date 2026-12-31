@@ -58,12 +58,12 @@ const FILTERS = {
     { id: 'all', label: 'All' },
     { id: 'notlive', label: 'Not live yet' },
     { id: 'photo', label: 'Needs photo' },
-    { id: 'video', label: 'Needs video' },
+    { id: 'video', label: 'No video' },   // it can go live without one
     { id: 'price', label: 'Needs price' },
   ],
 };
 // Nothing is live on these to filter by.
-FILTERS.boygardening = FILTERS.palmstreet;
+FILTERS.boygardening = FILTERS.website.filter((f) => f.id !== 'notlive');
 FILTERS.facebook = FILTERS.palmstreet;
 
 // The For Sale tab: plants ready to sell, in ONE pool (2026-11-19), each
