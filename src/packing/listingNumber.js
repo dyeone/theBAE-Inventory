@@ -15,10 +15,12 @@
 // dated code. A code with no poolAddedAt is an old random one ("CZ48") from
 // before codes were dated — the lineup number wins over it.
 import { isSaleCode, parseSeriesCode, CODE_LETTERS } from '../forsale/saleCode.js';
+import { unitOf } from '../forsale/stock.js';
 
 const lotOf = (item) => String(item?.lotNumber ?? '').trim();
+// One sold off a listing of several goes by the listing's code.
 const codeOf = (item) => {
-  const c = String(item?.saleCode || '').trim().toUpperCase();
+  const c = String(item?.saleCode || unitOf(item)?.code || '').trim().toUpperCase();
   return isSaleCode(c) ? c : '';
 };
 

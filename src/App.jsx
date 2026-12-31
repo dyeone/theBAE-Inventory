@@ -5,6 +5,7 @@ import {
   MoreHorizontal, X as XIcon, RotateCcw, Globe, Film, Award, Clock, Sprout, Store, ChevronRight,
 } from 'lucide-react';
 import { api, setAuthUserId, setAuthBrandId } from './api.js';
+import { savedRow, stockChange, stockOf } from './forsale/stock.js';
 import { AuthContext } from './AuthContext.js';
 import { userBrands, resolveActiveBrand, brandName, COMPANY_NAME, COMPANY_LOGO } from './brands.js';
 import { rolesOf, primaryRole, rolesLabel } from './roles.js';
@@ -807,11 +808,18 @@ function StaffOrAdminInventory() {
     try {
       const newIds = new Set(newItems.map(i => i.id));
       const deletedIds = oldItems.filter(i => !newIds.has(i.id)).map(i => i.id);
-      const toUpsert = diffChanged(newItems, oldItems);
-      const ops = [];
-      if (toUpsert.length) ops.push(api.upsertItems(toUpsert));
-      if (deletedIds.length) ops.push(api.deleteItems(deletedIds));
-      if (ops.length) await Promise.all(ops);
+      // A quantity is saved with the one it was typed over (forsale/stock.js).
+      const before = new Map(oldItems.map(i => [i.id, i]));
+      const toUpsert = diffChanged(newItems, oldItems).map(i => {
+        const was = before.get(i.id);
+        return was && stockOf(was) !== stockOf(i) ? { ...i, ...stockChange(was, stockOf(i)) } : i;
+      });
+      const [saved] = await Promise.all([
+        toUpsert.length ? api.upsertItems(toUpsert) : null,
+        deletedIds.length ? api.deleteItems(deletedIds) : null,
+      ]);
+      // One of several sold: its own row, and the listing with one less.
+      if (saved?.changed) mergeItems(saved.changed);
       // After a soft-delete, refresh so the trashed rows show up in the
       // Recently Deleted tab right away.
       if (deletedIds.length) {
@@ -1547,7 +1555,7 @@ function StaffOrAdminInventory() {
               // change. On failure, resync from the server and rethrow so the
               // caller (PreSaleTab) rolls back its optimistic override.
               setItems(prev => {
-                const m = new Map(updates.map(u => [u.id, u]));
+                const m = new Map(updates.map(u => [u.id, savedRow(u)]));
                 return prev.map(i => (m.has(i.id) ? { ...i, ...m.get(i.id) } : i));
               });
               try {

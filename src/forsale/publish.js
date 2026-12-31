@@ -2,17 +2,18 @@
 // only way anything goes up or changes there).
 import { listingName } from './bulkEdit.js';
 import { photosOf, videosOf } from './pools.js';
+import { stockOf } from './stock.js';
 
 // Is its listing up on the store, for sale?
 export function isUp(item) {
   const sh = item?.shopify || {};
-  return !!sh.productId && sh.status === 'ACTIVE' && sh.qty === 1 && !!(sh.published || sh.publishedTo?.length);
+  return !!sh.productId && sh.status === 'ACTIVE' && sh.qty > 0 && !!(sh.published || sh.publishedTo?.length);
 }
 
 // What the person confirming was looking at; the server won't publish a plant
 // that's different by then.
 export const seenOf = (i) => ({
-  id: i.id, name: listingName(i), price: Number(i.listingPrice), photos: photosOf(i).length, videos: videosOf(i).length,
+  id: i.id, name: listingName(i), price: Number(i.listingPrice), photos: photosOf(i).length, videos: videosOf(i).length, quantity: stockOf(i),
 });
 
 // Publish them, batch after batch, waiting out a sync that's running. Stops

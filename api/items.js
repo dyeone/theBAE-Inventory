@@ -10,6 +10,7 @@ import { ACCLIMATE_FROM, acclimateScan } from './_lib/acclimate.js';
 import { poolStatus, poolSet, poolRenumber, poolPublish, poolSync, eventAssign, eventUnassign, mediaCleanup, followShopify } from './_lib/pool.js';
 import { retireShopifyListing } from './_lib/shopify.js';
 import { keepWebsiteTabs } from './_lib/websiteTab.js';
+import { checkStock, isSeveral, returnUnit, takeUnit, unitOf, stockOf } from './_lib/units.js';
 
 // Fields the client must never be able to set directly. The server owns these.
 // brandId is server-owned too: the active brand is forced from the request, so
@@ -386,12 +387,21 @@ async function linkToLine(req, res, user, brandId) {
   if (lErr) { const e = new Error(lErr.message); e.status = 500; throw e; }
   if (!gotLine?.length) { const e = new Error('That line was just packed or linked on another device — scan the plant again'); e.status = 409; throw e; }
 
-  const { data: gotPlant, error: pErr } = await supabase.from('inventory_items')
-    .update({ ...plantPatch, ...stamp })
-    .eq('brandId', brandId).eq('id', plantId)
-    .is('deletedAt', null).is('shipmentBoxId', null).in('status', ['available', 'listed', 'acclimated', 'sold'])
-    .select('id');
-  if (pErr || !gotPlant?.length) {
+  // One of a listing with several: that one goes on the line, the rest stay.
+  let unit = null;
+  let pErr = null;
+  let gotPlant = null;
+  if (isSeveral(plant)) {
+    try { ({ unit = null } = await takeUnit(brandId, plantId, plantPatch, { who: user.displayName })); } catch (e) { pErr = e; }
+  }
+  if (!unit && !pErr) {
+    ({ data: gotPlant, error: pErr } = await supabase.from('inventory_items')
+      .update({ ...plantPatch, ...stamp })
+      .eq('brandId', brandId).eq('id', plantId)
+      .is('deletedAt', null).is('shipmentBoxId', null).in('status', ['available', 'listed', 'acclimated', 'sold'])
+      .select('id'));
+  }
+  if (!unit && (pErr || !gotPlant?.length)) {
     // Undo the line claim: put back exactly what the patch changed.
     const restore = Object.fromEntries(Object.keys(linePatch).map((k) => [k, line[k] ?? null]));
     await supabase.from('inventory_items').update({ ...restore, modifiedAt: line.modifiedAt ?? null, modifiedBy: line.modifiedBy ?? null })
@@ -399,7 +409,14 @@ async function linkToLine(req, res, user, brandId) {
     if (pErr) { const e = new Error(pErr.message); e.status = 500; throw e; }
     const e = new Error('That plant was just put in a box on another device'); e.status = 409; throw e;
   }
-  return res.status(200).json({ ok: true, plantId, lineId });
+  if (unit) await followShopify(brandId, [plantId], user);
+  return res.status(200).json({ ok: true, plantId: unit?.id || plantId, sku: unit?.sku || plant.sku, lineId });
+}
+
+async function changedRows(user, brandId, ids) {
+  const { data, error } = await supabase.from('inventory_items').select('*').eq('brandId', brandId).in('id', ids);
+  if (error) { const e = new Error(error.message); e.status = 500; throw e; }
+  return stripCostsForRole(user, data || []);
 }
 
 async function acclimateItems(req, res, user, brandId) {
@@ -589,6 +606,9 @@ async function transferItem(req, res, user, brandId) {
   if (!item) { const e = new Error('Plant not found in that brand (it may have just moved)'); e.status = 404; throw e; }
   if (!TRANSFERABLE_STATUSES.includes(item.status)) { const e = new Error(`A ${item.status} plant can't move between brands`); e.status = 409; throw e; }
   if (item.shipmentBoxId) { const e = new Error('That plant is in a shipping box'); e.status = 409; throw e; }
+  if (isSeveral(item)) {
+    const e = new Error(`${item.saleCode || item.sku} is a listing with ${stockOf(item)} in stock — they'd all move. Set its quantity to 1 first`); e.status = 409; throw e;
+  }
   // A plant staged in one of the other brand's lineups moves anyway — the
   // other brand leaves unsold plants staged for weeks, and the plant in
   // hand is being sold HERE, now. The move un-stages it (saleId/lotNumber
@@ -817,7 +837,7 @@ export default wrap(async (req, res) => {
       await settleSyntheticSkus(supabase, rawInserts, brandId);
 
       const now = new Date().toISOString();
-      const inserts = rawInserts.map(item => ({
+      const inserts = rawInserts.map(({ quantityFrom: _from, ...item }) => ({
         ...item,
         id: newId(),
         createdAt: now,
@@ -829,6 +849,11 @@ export default wrap(async (req, res) => {
         modifiedAt: now,
         modifiedBy: user.displayName,
       }));
+
+      // Refused before anything is written: a quantity typed over an old one.
+      const stored = updates.length > 0 ? await checkStock(brandId, updates) : new Map();
+      const restocked = new Set();   // listings one was taken from / put back on
+      const units = [];              // the sold ones' own rows
 
       if (inserts.length > 0) {
         // Batch in chunks of 500 so very large imports don't hit Postgres
@@ -870,11 +895,33 @@ export default wrap(async (req, res) => {
             && patch.imageUrl.startsWith(supabase.storage.from('plant-photos').getPublicUrl(`items/${id}/`).data.publicUrl)) {
             delete patch.imageUrl;
           }
-          const { error } = await supabase
+          const was = stored.get(id);
+          // Selling one of a listing with several: that one gets a row of its
+          // own and the listing stays up with one less (_lib/units.js).
+          if (isSeveral(was) && ['sold', 'shipped', 'delivered'].includes(patch.status)) {
+            const got = await takeUnit(brandId, id, patch, { who: user.displayName });
+            if (got.gone) { const e = new Error(`${was.saleCode || was.sku} just sold out on another screen — check it and try again`); e.status = 409; throw e; }
+            restocked.add(id);
+            if (got.unit) { units.push(got.unit.id); continue; }
+          }
+          // … and one taken back out of its box goes back on its listing.
+          if (was?.status === 'sold' && unitOf(was) && ['available', 'listed', 'acclimated'].includes(patch.status)
+            && await returnUnit(brandId, id, { who: user.displayName })) {
+            restocked.add(unitOf(was).id);
+            units.push(id);
+            continue;
+          }
+          let q = supabase
             .from('inventory_items')
             .update(patch)
             .eq('brandId', brandId)
             .eq('id', id);
+          const counted = 'quantity' in patch;
+          if (counted) q = was.quantity == null ? q.is('quantity', null) : q.eq('quantity', was.quantity);
+          const { data: wrote, error } = counted ? await q.select('id') : await q;
+          if (counted && !error && !wrote?.length) {
+            const e = new Error(`${was.saleCode || was.sku}'s stock just changed on another screen — check it and save again`); e.status = 409; throw e;
+          }
           if (error) {
             if (error.code === '23505' && /sku/i.test(error.message || '')) {
               const e = new Error('SKU already exists — SKUs must be unique.'); e.status = 409; throw e;
@@ -888,12 +935,15 @@ export default wrap(async (req, res) => {
       // without a fragile id-diff that a concurrent insert/restore could taint.
       // Shopify-pool plants this save sold / staged / repriced: their
       // listings follow now (best effort, short — the poll is the backstop).
-      if (updates.length > 0) await followShopify(brandId, updates.map(u => u.id), user);
+      if (updates.length > 0) await followShopify(brandId, [...new Set([...updates.map(u => u.id), ...restocked])], user);
       return res.status(200).json({
         ok: true,
         inserted: inserts.length,
         updated: updates.length,
         insertedIds: inserts.map(i => i.id),
+        // What the server split or put back: the screen's own guess (the whole
+        // listing sold) is wrong for these.
+        ...(restocked.size ? { changed: await changedRows(user, brandId, [...restocked, ...units]) } : {}),
       });
     }
 

@@ -3,11 +3,12 @@ import { Loader2 } from 'lucide-react';
 import { Modal } from '../ui/Modal.jsx';
 import { api } from '../api.js';
 import { photosOf } from './pools.js';
+import { savedRow } from './stock.js';
 import { draftOf, readPrice, bulkChanges, isEdited } from './bulkEdit.js';
 
 const CHUNK = 50;
 
-// Select plants → Edit: price, listing name and team note for each, in one
+// Select plants → Edit: price, quantity, listing name and team note for each, in one
 // list (src/forsale/bulkEdit.js). "Set every price" fills the price boxes;
 // nothing saves until Save. A website plant's listing keeps what was last
 // confirmed; the server marks it as changed (onSaved asks for that at once).
@@ -54,7 +55,7 @@ export function BulkEditSheet({ items, notesOn, showToast, onMerged, onSaved, on
         const part = rows.slice(k, k + CHUNK);
         await api.upsertItems(part);
         done.push(...part);
-        onMerged(part);
+        onMerged(part.map(savedRow));
       }
       showToast(`Saved ${done.length} plant${done.length === 1 ? '' : 's'}`);
       onSaved?.(done.map((r) => r.id));
@@ -106,20 +107,28 @@ export function BulkEditSheet({ items, notesOn, showToast, onMerged, onSaved, on
                       className="input text-sm py-1.5 flex-1 min-w-0"
                     />
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <div className="relative w-28 shrink-0">
                       <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm">$</span>
                       <input
                         value={d.price} onChange={(e) => setField(i.id, 'price', e.target.value)}
                         inputMode="decimal" placeholder="Price" aria-label={`Price of ${i.saleCode || i.sku}`}
-                        className={`input pl-6 text-sm py-1.5 ${err ? 'border-red-400 bg-red-50' : ''}`}
+                        className={`input pl-6 text-sm py-1.5 ${err?.field === 'price' ? 'border-red-400 bg-red-50' : ''}`}
                       />
                     </div>
+                    <label className="relative w-20 shrink-0">
+                      <span className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-500 text-xs">Qty</span>
+                      <input
+                        value={d.quantity} onChange={(e) => setField(i.id, 'quantity', e.target.value)}
+                        inputMode="numeric" aria-label={`Quantity of ${i.saleCode || i.sku}`}
+                        className={`input pl-8 text-sm py-1.5 ${err?.field === 'quantity' ? 'border-red-400 bg-red-50' : ''}`}
+                      />
+                    </label>
                     {notesOn ? (
                       <input
                         value={d.note} onChange={(e) => setField(i.id, 'note', e.target.value)} maxLength={1000}
                         placeholder="Team note" aria-label={`Team note on ${i.saleCode || i.sku}`}
-                        className="input text-sm py-1.5 flex-1 min-w-0"
+                        className="input text-sm py-1.5 flex-1 basis-40 min-w-0"
                       />
                     ) : <span className="text-[11px] font-mono text-gray-400 truncate">{i.sku}</span>}
                   </div>
@@ -136,11 +145,11 @@ export function BulkEditSheet({ items, notesOn, showToast, onMerged, onSaved, on
             className="w-full py-3 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white font-semibold disabled:opacity-40 flex items-center justify-center gap-2"
           >
             {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-            {errors.length ? `Fix ${errors.length} price${errors.length === 1 ? '' : 's'} first`
+            {errors.length ? `Fix ${errors.length} price${errors.length === 1 ? '' : 's'} or quantit${errors.length === 1 ? 'y' : 'ies'} first`
               : rows.length ? `Save ${rows.length} change${rows.length === 1 ? '' : 's'}` : 'No changes yet'}
           </button>
           <p className="text-[11px] text-gray-500 text-center">
-            Price and name are for the listings (website and Palmstreet CSV); on the website they change once you confirm. The team note is never shown to buyers.
+            Price, quantity and name are for the listings (website and Palmstreet CSV); on the website they change once you confirm — a lower quantity right away. The team note is never shown to buyers.
           </p>
         </div>
       </div>

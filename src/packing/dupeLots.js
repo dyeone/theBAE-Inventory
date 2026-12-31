@@ -7,6 +7,7 @@
 // every one of those cases the same way.
 // Shared by the Shipping desk (PackingView) and the packer UI (PackerView).
 import { shownLot } from './listingNumber.js';
+import { unitOf } from '../forsale/stock.js';
 
 // Lot values (parseInt) that appear on TWO OR MORE distinct unpacked sold
 // items across the given boxes — including two inside one box, which catches
@@ -14,17 +15,19 @@ import { shownLot } from './listingNumber.js';
 // PackerView's boxesByCode values and PackingView's buyer-group boxes fit).
 // Items with an absent/unparseable lotNumber are ignored, and so are plants
 // shown by a newer For Sale code (listingNumber.js): an old #268 under A27
-// is not what the packer looks for.
+// is not what the packer looks for. Several sold off ONE listing share its
+// number and are the same thing — no mix-up to warn about.
 export function findDupeLots(boxes) {
-  const seen = new Set();
+  const seen = new Map();   // number → the listing it's from
   const dupes = new Set();
   for (const box of boxes || []) {
     for (const item of box.items || []) {
       if (item.status !== 'sold' || item.packedAt) continue;
       const lot = shownLot(item);
       if (lot == null) continue;
-      if (seen.has(lot)) dupes.add(lot);
-      else seen.add(lot);
+      const from = unitOf(item)?.id || item.id || item;
+      if (seen.has(lot) && seen.get(lot) !== from) dupes.add(lot);
+      else seen.set(lot, from);
     }
   }
   return dupes;

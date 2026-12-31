@@ -7,7 +7,7 @@ import { ScheduleCalendar } from '../schedule/ScheduleCalendar.jsx';
 import { AvailabilityAsk } from '../schedule/AvailabilityAsk.jsx';
 import { getRealtimeClient, REALTIME_CONFIGURED } from '../supabaseRealtime.js';
 import { shortBoxCode, normalizeBoxCode, normalizeSku, isBoxCode } from '../labels/boxCode.js';
-import { findBySaleCode } from '../forsale/saleCode.js';
+import { scannedSku } from './unitScan.js';
 import { compareBoxesBySize } from './boxSort.js';
 import { tracksMatch, looksLikeTracking } from '../labels/tracking.js';
 import { boxHoldState, boxIsLocalPickup, isHoldItem } from './holdInfo.js';
@@ -1030,11 +1030,11 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
     if (!offer || linkBusy) return;
     setLinkBusy(true);
     try {
-      await api.linkPlantToLine({ plantId: offer.plant.id, lineId: line.id });
+      const linked = await api.linkPlantToLine({ plantId: offer.plant.id, lineId: line.id });
       setLinkOffer(null);
       const title = String(line.name || 'the line').trim();
       if (navigator.vibrate) navigator.vibrate(40);
-      showToast(`Linked — ${offer.plant.sku} is “${title}” in box ${shortBoxCode(line.shipmentBoxId)}. Print its label, then scan it to ${stationOpen ? 'wrap and pack it' : 'pack it'}.`, 6000);
+      showToast(`Linked — ${linked?.sku || offer.plant.sku} is “${title}” in box ${shortBoxCode(line.shipmentBoxId)}. Print its label, then scan it to ${stationOpen ? 'wrap and pack it' : 'pack it'}.`, 6000);
       if (!stationOpen && activeBoxId !== line.shipmentBoxId) goToBox(line.shipmentBoxId);
     } catch (e) {
       setLinkOffer(null);
@@ -1292,7 +1292,14 @@ export function PackerView({ onLogout, onSwitchToStreamer }) {
   // A typed For Sale code ("KM42") stands for its plant's SKU. The tag's QR
   // already carries the SKU; this is for reading the code off the pot or an
   // order and typing it.
-  const codeToSku = (raw) => findBySaleCode(items, raw)?.sku || raw;
+  // A label off a listing that had several: the sold one to handle now — the
+  // one being wrapped, the open box's, the sweep's, then this week's work.
+  const codeToSku = (raw) => scannedSku(items, raw, (i) => (
+    (wrap?.itemId === i.id ? 8 : 0)
+    + (activeBox?.id === i.shipmentBoxId ? 4 : 0)
+    + (sweepOpen && !sweepMarks[i.id] && sweepBoxes.some((sb) => sb.box.id === i.shipmentBoxId) ? 2 : 0)
+    + (!sweepOpen && shipPlan.boxIds.has(i.shipmentBoxId) ? 1 : 0)
+  ));
 
   const submitScan = () => {
     const v = codeToSku(scanValue.trim());

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
+import { unitOf } from '../forsale/stock.js';
 import {
   X, PackageOpen, ChevronRight, Camera, Trash2, ScanLine, Check, Search, Plus, History,
 } from 'lucide-react';
@@ -149,7 +150,10 @@ export function NewBoxModal({ inventoryItems, onClose, onRefreshItems, showToast
     if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(20);
 
     try {
-      await api.upsertItems([patch]);
+      const saved = await api.upsertItems([patch]);
+      // One of a listing with several: the box holds that one's own row.
+      const unit = saved?.changed?.find(r => unitOf(r)?.id === item.id && r.shipmentBoxId === boxId);
+      if (unit) setAddedItems(prev => prev.map(a => (a.id === item.id ? unit : a)));
     } catch (e) {
       setAddedItems(prev => prev.filter(a => a.id !== item.id));
       showToast?.(`Failed to add ${item.sku}: ${e.message || 'unknown'}`, 'error');

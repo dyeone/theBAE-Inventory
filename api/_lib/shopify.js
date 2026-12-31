@@ -1,8 +1,9 @@
 // Shopify sync for the For Sale tab's Shopify pool (Admin GraphQL API).
 //
-// Each plant in the pool is a one-off product: quantity 1, its photos (cover
-// first) and its video, its price, its SKU, and its short code in the title
-// so the packer can find the pot.
+// Each plant in the pool is a product: its photos (cover first) and its video,
+// its price, its SKU, how many there are (its quantity — nearly always 1;
+// several: _lib/units.js), and its short code in the title so the packer can
+// find the pot.
 //
 // NOTHING GOES UP BY ITSELF (operator, 2026-12-25: "everything need to be
 // manually confirmed then be live on website, nothing can be automatically
@@ -11,8 +12,9 @@
 // confirmed (pool-publish, pool.js) — no other caller may pass it. Any other
 // run only takes listings down, and notes on the ones that are up whether the
 // plant has changed since (shopify.pending). Taking down stays automatic: a
-// plant sold elsewhere must not sell here too.
-//   in the pool, for sale, priced, photographed  → once confirmed: ACTIVE, 1 in stock
+// plant sold elsewhere must not sell here too. So does a listing's stock going
+// DOWN; going up is a change to confirm.
+//   in the pool, for sale, priced, photographed  → once confirmed: ACTIVE, in stock
 //   in the pool but sitting in an open sale event, or missing price/photo,
 //   or taken out of the pool                     → DRAFT (kept; back up once confirmed again)
 //   previously published theBAE plants sold / shipped → ACTIVE, 0 in stock
@@ -49,6 +51,7 @@ import { supabase, newId } from './supabase.js';
 import { fetchAllById } from './fetchAll.js';
 import { parseLineTitle, pickPlant } from './shopifyMatch.js';
 import { LABELS, brandOf, speciesOf } from './websiteTab.js';
+import { stockOf, takeUnit } from './units.js';
 
 const API_VERSION = process.env.SHOPIFY_API_VERSION || '2026-10';
 const FOR_SALE = ['available', 'listed', 'acclimated'];
@@ -303,7 +306,9 @@ function shopifyDescription(item) {
     ? override.split(/\n+/)
     : [item.name, item.variety ? `Variety: ${item.variety}` : ''].filter(Boolean);
   if (item.saleCode) lines.push(`Plant code: ${item.saleCode}`);
-  lines.push('You receive the exact plant pictured.');
+  // Once it has been up as several it keeps this line, down to the last one:
+  // a sale must not turn into a change someone has to confirm.
+  lines.push(stockOf(item) > 1 || item.shopify?.several ? 'You receive one like the one pictured.' : 'You receive the exact plant pictured.');
   return paragraphs(lines);
 }
 
@@ -551,6 +556,32 @@ export async function setQuantity(cfg, state, inventoryItemId, quantity, from) {
   throw fail(502, `Shopify stock: ${userErrorText(errs)}`);
 }
 
+async function storeStock(cfg, state, inventoryItemId) {
+  const loc = await ensureLocation(cfg, state);
+  const d = await gql(cfg, `query Stock($id: ID!, $loc: ID!) {
+    inventoryItem(id: $id) { inventoryLevel(locationId: $loc) { quantities(names: ["available"]) { quantity } } }
+  }`, { id: inventoryItemId, loc });
+  const n = d?.inventoryItem?.inventoryLevel?.quantities?.[0]?.quantity;
+  return Number.isInteger(n) ? n : null;
+}
+
+// Put a listing's stock on the store, against what we last set there. If the
+// store has fewer by now, it sold some we haven't read the orders of yet:
+// those stay sold — only the difference is applied, and reading the orders
+// brings the plant down by the same number. If it has more (a cancelled order
+// restocked it, a hand edit), the app's count wins.
+async function setStock(cfg, state, sh, quantity) {
+  const from = sh.qty ?? null;
+  const r = await setQuantity(cfg, state, sh.inventoryItemId, quantity, from);
+  if (r.stale) {
+    const now = await storeStock(cfg, state, sh.inventoryItemId);
+    const to = from > 0 && now != null && now < from ? Math.max(0, now + quantity - from) : quantity;
+    const again = await setQuantity(cfg, state, sh.inventoryItemId, to, now);
+    if (again.stale) throw fail(409, 'The website\'s stock changed while this ran — try again');
+  }
+  sh.qty = quantity;
+}
+
 export async function setStatus(cfg, productId, status) {
   const d = await gql(cfg, `mutation St($product: ProductUpdateInput!) {
     productUpdate(product: $product) { product { id status } userErrors { field message } }
@@ -717,15 +748,11 @@ async function applyActive(cfg, state, item, sh, channels, assertCurrent) {
         { id: sh.productId, moves: vids.map((v) => ({ id: v.id, newPosition: String(nodes.length - 1) })) }).catch(() => {});
     }
   }
-  if (sh.qty !== 1) {
+  if (sh.qty !== stockOf(item)) {
     await assertCurrent();
-    // Compare against what we last set; if Shopify moved it since (a
-    // cancelled order restocked it, a hand edit) the app still owns this
-    // one-off plant's stock, so set it outright.
-    const r = await setQuantity(cfg, state, sh.inventoryItemId, 1, sh.qty ?? null);
-    if (r.stale) await setQuantity(cfg, state, sh.inventoryItemId, 1, null);
-    sh.qty = 1;
+    await setStock(cfg, state, sh, stockOf(item));
   }
+  if (stockOf(item) > 1) sh.several = true;
   if (sh.status !== 'ACTIVE') {
     await assertCurrent();
     await setStatus(cfg, sh.productId, 'ACTIVE');
@@ -879,8 +906,25 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
       const listed = !!sh.productId;
       const labels = labelsOfItem && want === 'active' ? labelsOfItem(item) : null;
       labels?.notes.forEach((n) => labelNotes.add(n));
+      // Fewer than the store still sells (one went elsewhere, or a person set
+      // it lower): the store follows at once, or it would sell one too many.
+      if (want === 'active' && !publish && sh.status === 'ACTIVE' && sh.qty > stockOf(item)) {
+        if (outOfTime()) { remaining += 1; remainingIds.push(item.id); continue; }
+        try {
+          await setStock(cfg, state, sh, stockOf(item));
+          sh.error = null; sh.errorAt = null;
+          streak = 0;
+        } catch (e) {
+          if (e.global) streak += 1;
+          sh.error = String(e.message || e).slice(0, 300);
+          sh.errorAt = new Date().toISOString();
+          errors.push({ id: item.id, sku: item.sku, error: sh.error });
+        }
+        if (!(await writeItemShopify(brandId, item.id, sh))) continue;
+        changedIds.push(item.id);
+      }
       let needs;
-      if (want === 'active') needs = !listed || sh.status !== 'ACTIVE' || sh.fp !== fingerprint(item) || sh.qty !== 1
+      if (want === 'active') needs = !listed || sh.status !== 'ACTIVE' || sh.fp !== fingerprint(item) || sh.qty !== stockOf(item)
         || (channels ? missingChannels(sh, channels, state).length > 0 : !publishedTo(sh, state).length)
         || mediaBehind(item, sh)
         || sh.price !== priceOf(item) || sh.sku !== item.sku
@@ -890,7 +934,7 @@ export async function reconcileShopify(brandId, { itemIds = null, user = null, b
       else needs = listed && sh.status !== 'ARCHIVED';
       if (want === 'active' && !publish) {
         // Up, and the plant has changed since (or changed back): say so.
-        const pending = needs && sh.status === 'ACTIVE' && sh.qty === 1;
+        const pending = needs && sh.status === 'ACTIVE' && sh.qty > 0;
         if (pending !== !!sh.pending) {
           if (pending) sh.pending = true; else delete sh.pending;
           if (await writeItemShopify(brandId, item.id, sh)) changedIds.push(item.id);
@@ -1148,7 +1192,7 @@ async function ingestOrder(brandId, order, openBoxes, problems, out, user, ctx) 
   // placeholders, trashed ones too (the order # alone isn't enough — a
   // Nigel slip can carry the same "#1001").
   const { data: earlier, error: eErr } = await supabase.from('inventory_items')
-    .select('id, sku, name, "saleCode", status, "lotKind", "deletedAt", shopify')
+    .select('id, sku, name, "saleCode", status, quantity, "lotKind", "deletedAt", shopify')
     .eq('brandId', brandId).eq('orderId', order.name);
   if (eErr) throw fail(500, eErr.message);
   const phPrefix = placeholderSku(brandId, order, '');
@@ -1167,9 +1211,16 @@ async function ingestOrder(brandId, order, openBoxes, problems, out, user, ctx) 
   }
   // A line refunded / removed from a still-paid order.
   all.forEach((l, i) => {
-    if (live(l)) return;
-    const r = (l.sku && stillSoldHere(l.sku.trim())) || lineRows(l, i + 1).find(soldNow);
-    if (r) p('refunded', r.sku, `${order.name}: ${rowLabel(r)} was refunded or removed from the order — take it out of its box.`);
+    const rows = lineRows(l, i + 1).filter(soldNow);
+    if (live(l)) {
+      // Some of several.
+      const over = rows.length > 1 ? rows.length - (l.currentQuantity ?? l.quantity) : 0;
+      if (over > 0) p('refunded', rows[0].sku, `${order.name}: ${over} of ${rows.length} "${l.name}" ${over === 1 ? 'was' : 'were'} refunded or removed from the order — take ${over === 1 ? 'it' : 'them'} out of the box.`, `${l.id || i + 1}|${over}`);
+      return;
+    }
+    const whole = l.sku ? stillSoldHere(l.sku.trim()) : null;
+    if (whole && !rows.some((r) => r.id === whole.id)) rows.push(whole);
+    for (const r of rows) p('refunded', r.sku, `${order.name}: ${rowLabel(r)} was refunded or removed from the order — take it out of its box.`);
   });
 
   const a = order.shippingAddress || {};
@@ -1193,26 +1244,27 @@ async function ingestOrder(brandId, order, openBoxes, problems, out, user, ctx) 
     out.changedIds.push(id);
   };
 
+  const salePatch = (pl, l, how) => ({
+    status: 'sold',
+    soldAt,
+    salePrice: unitPrice(l),
+    buyer,
+    buyerUsername: order.email || '',
+    buyerAddress,
+    shipmentBoxId: boxId,
+    shipmentCarrier: 'usps',
+    orderId: order.name,
+    orderDate: soldAt,
+    orderShippingFee: feeLeft,
+    notes: [pl.notes, `Shopify ${order.name}${how ? ` (found by ${how}: "${l.name}")` : ''}`].filter(Boolean).join(' · ').slice(0, 1000),
+    shopify: { ...(pl.shopify || {}), ...orderRef(l) },
+    modifiedAt: now,
+    modifiedBy: user?.displayName || 'shopify-sync',
+  });
   // Mark the plant sold into this order's box — only while it's still for
   // sale and in no box (two syncs, or a sale elsewhere, can't both have it).
   const claim = async (pl, l, how) => {
-    const patch = {
-      status: 'sold',
-      soldAt,
-      salePrice: unitPrice(l),
-      buyer,
-      buyerUsername: order.email || '',
-      buyerAddress,
-      shipmentBoxId: boxId,
-      shipmentCarrier: 'usps',
-      orderId: order.name,
-      orderDate: soldAt,
-      orderShippingFee: feeLeft,
-      notes: [pl.notes, `Shopify ${order.name}${how ? ` (found by ${how}: "${l.name}")` : ''}`].filter(Boolean).join(' · ').slice(0, 1000),
-      shopify: { ...(pl.shopify || {}), ...orderRef(l) },
-      modifiedAt: now,
-      modifiedBy: user?.displayName || 'shopify-sync',
-    };
+    const patch = salePatch(pl, l, how);
     const { data, error } = await supabase.from('inventory_items').update(patch)
       .eq('id', pl.id).eq('brandId', brandId).is('deletedAt', null).is('shipmentBoxId', null).in('status', FOR_SALE)
       .select('id');
@@ -1223,6 +1275,23 @@ async function ingestOrder(brandId, order, openBoxes, problems, out, user, ctx) 
     if (how) out.matched.push(pl.id);
     return true;
   };
+  // Sell `need` of a listing to this line, one row each (units.js); a single
+  // plant is just claimed. → how many it had.
+  const sell = async (pl, l, how, need) => {
+    let sold = 0;
+    while (sold < need) {
+      const got = await takeUnit(brandId, pl.id, salePatch(pl, l, how), { onStore: true, who: user?.displayName || 'shopify-sync' });
+      if (got.unit) {
+        landed(got.unit.id);
+        out.changedIds.push(pl.id);
+        out.soldIds.push(got.unit.id);
+        if (how) out.matched.push(got.unit.id);
+      } else if (!got.single || !(await claim(got.single, l, how))) break;
+      sold += 1;
+    }
+    return sold;
+  };
+  const short = (pl, l, sold) => p('double', pl.sku, `${order.name} bought ${qtyOf(l)} of ${pl.saleCode || pl.sku}, but only ${sold} ${sold === 1 ? 'was' : 'were'} left — refund the rest in Shopify`);
 
   // A line no plant could be found for still ships: a placeholder in the
   // buyer's box (purple on the packer's screen), which the packer fills by
@@ -1275,17 +1344,26 @@ async function ingestOrder(brandId, order, openBoxes, problems, out, user, ctx) 
     const n = i + 1;
     const sku = String(l.sku || '').trim();
     const pl = sku ? plants.get(sku) : null;
-    if (pl && pl.orderId === order.name) continue;         // already in
-    if (lineRows(l, n).length) continue;                   // already in (a plant or its placeholder)
+    const inBoxes = lineRows(l, n);
+    if (pl && pl.orderId === order.name && !inBoxes.length) continue;   // already in
+    // Already in (its plants, or a placeholder) — unless reading a line of
+    // several stopped half way.
+    const have = inBoxes.reduce((sum, r) => sum + stockOf(r), 0);
+    if (inBoxes.length && (!pl || have >= qtyOf(l) || order.displayFulfillmentStatus === 'FULFILLED')) continue;
     if (order.displayFulfillmentStatus === 'FULFILLED') {
       p('fulfilled', sku || null, `${order.name} was fulfilled in Shopify before the app saw it, so "${l.name}" wasn't added to Shipping${isMerchSku(sku) ? '' : ' — if that plant is gone, mark it sold by hand'}.`, l.id || n);
       continue;
     }
     if (pl) {
-      if (!FOR_SALE.includes(pl.status) || pl.shipmentBoxId) {
+      if (inBoxes.length) {
+        const sold = await sell(pl, l, '', qtyOf(l) - have);
+        if (have + sold < qtyOf(l)) short(pl, l, have + sold);
+      } else if (!FOR_SALE.includes(pl.status) || pl.shipmentBoxId) {
         p('double', sku, `${order.name} bought ${pl.saleCode || sku}, but it's already ${pl.status}${pl.orderId ? ` (order ${pl.orderId})` : ''} — refund it in Shopify`);
-      } else if (!(await claim(pl, l, ''))) {
-        p('double', sku, `${order.name} bought ${pl.saleCode || sku}, but it changed while syncing — check it`);
+      } else {
+        const sold = await sell(pl, l, '', qtyOf(l));
+        if (!sold) p('double', sku, `${order.name} bought ${pl.saleCode || sku}, but it changed while syncing — check it`);
+        else if (sold < qtyOf(l)) short(pl, l, sold);
       }
       continue;
     }
@@ -1293,7 +1371,8 @@ async function ingestOrder(brandId, order, openBoxes, problems, out, user, ctx) 
     // No SKU (a product made by hand in Shopify), or a SKU no plant has:
     // the title's code or lot number + name.
     const m = pickPlant(l.name, await titleCandidates(brandId, l.name), { ongoingSaleIds: await ctx.ongoingSaleIds() });
-    if (m.plant && (await claim(m.plant, l, m.how))) continue;
+    const sold = m.plant ? await sell(m.plant, l, m.how, qtyOf(l)) : 0;
+    if (sold) { if (sold < qtyOf(l)) short(m.plant, l, sold); continue; }
     await placeholder(l, n, sku, m.plant ? { reason: 'changed', near: [m.plant] } : m);
   }
 }

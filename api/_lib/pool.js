@@ -21,6 +21,7 @@ import { CODE_LETTERS, SERIES_MAX, parseSeriesCode, seriesCode, nextSeries, seri
 import { shopifyConfig, shopifyPublicState, reconcileShopify, pullShopifyOrders, dismissShopifyProblems, eventHolds, holdingSaleIds, desiredListing, photosOf, videosOf } from './shopify.js';
 import { refreshPhotoUrls } from './itemPhotos.js';
 import { ANTHURIUM_TABS, writeWebsiteTab } from './websiteTab.js';
+import { stockOf } from './units.js';
 
 export const POOLS = ['palmstreet', 'shopify', 'boygardening', 'facebook'];
 // The lists the CEO runs as well as an admin.
@@ -375,7 +376,7 @@ export async function poolSet(req, res, user, brandId) {
   return res.status(200).json({ items: items.map(stripCosts(user)), skipped, shopify });
 }
 
-// POST { action: 'pool-publish', plants: [{ id, name, price, photos, videos }] }
+// POST { action: 'pool-publish', plants: [{ id, name, price, photos, videos, quantity }] }
 // The one way onto the website (operator, 2026-12-25: "everything need to be
 // manually confirmed then be live on website"): an admin or the CEO confirmed these
 // plants, so their listings go up — or, already up, get the plant's changes.
@@ -403,7 +404,8 @@ export async function poolPublish(req, res, user, brandId) {
     if (r.salePool !== 'shopify') skipped.push({ id, sku: r.sku, reason: 'isn\'t on the website list' });
     else if (want !== 'active') skipped.push({ id, sku: r.sku, reason: /^(needs|plant is)/.test(reason) ? reason.replace(/^plant /, '') : `is ${reason}` });
     else if (tidy(p.name) !== (tidy(r.listingDetails?.title) || tidy(r.name)) || Number(p.price) !== Number(r.listingPrice)
-      || p.photos !== photosOf(r).length || p.videos !== videosOf(r).length) {
+      || p.photos !== photosOf(r).length || p.videos !== videosOf(r).length
+      || stockOf(r) > stockOf(p)) {   // fewer is fine: some sold meanwhile
       skipped.push({ id, sku: r.sku, reason: 'was changed on another screen — check it and confirm again' });
     } else ok.push(id);
   }
