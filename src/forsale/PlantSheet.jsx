@@ -18,12 +18,13 @@ const TONE_TEXT = { ok: 'text-green-700', wait: 'text-gray-600', warn: 'text-amb
 // list it's on (move it to another — on or off a website is admins only — and
 // what its listing is doing), its sale event, and tag.
 // lists: the brand's lists (pools.js listsFor).
-// canWebsite: may put on / take off a website (the CEO can't, 2026-11-20).
+// canWebsite: may put on / take off a website's list (the CEO can't,
+// 2026-11-20, but does make live what's on it).
 // webTab: the website list's tab it's in (websiteTabs.js); null = not on a
 // website list, or a brand without them. The type of plant decides it; under
 // Anthurium an admin can pick.
-// onPublish([item]): put it on the website as it stands — the admin's
-// confirmation, the only way anything goes up or changes there.
+// onPublish([item]): put it on the website as it stands — the
+// person's confirmation, the only way anything goes up or changes there.
 // labels: { species, brand } its listing on the store carries; null with webTab.
 // notesOn: migration 0055 is in (staffNote exists).
 // review: the CEO's version (2026-12-18) — confirm the name, the price and the
@@ -185,7 +186,7 @@ export function PlantSheet({
 
   const uploading = uploads.jobs.some((j) => j.itemId === item.id);
   // Why it can't be confirmed for the website this second.
-  const notYet = nameDirty || priceDirty ? 'Save the name and price first.' : uploading ? 'Photos or videos are still uploading.' : '';
+  const notYet = nameDirty || priceDirty ? (review ? 'Confirm the name and price below first.' : 'Save the name and price first.') : uploading ? 'Photos or videos are still uploading.' : '';
 
   // The boxes, in the order each role works in (see the return below).
   const noteBlock = (
@@ -230,6 +231,18 @@ export function PlantSheet({
       ))}
     </div>
   );
+  const liveButton = badge?.confirm && (
+    <div className="space-y-1.5">
+      <button
+        type="button" disabled={liveBusy || !!poolBusy || !!tabBusy || confirmBusy || !!notYet} onClick={goLive}
+        className="w-full flex items-center justify-center gap-1.5 py-3 rounded-lg bg-emerald-600 active:bg-emerald-700 text-sm font-semibold text-white disabled:opacity-50"
+      >
+        {liveBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
+        {liveBusy ? 'Putting it on the website…' : isUp(item) ? 'Update it on the website' : 'Make live on the website'}
+      </button>
+      {notYet && <p className="text-xs text-amber-700">{notYet}</p>}
+    </div>
+  );
   const websiteBlock = (
     <div>
       <div className="text-xs font-semibold text-gray-600 mb-1">List <span className="font-normal text-gray-500">·</span> <span className="text-gray-900">{at?.label || 'none'}</span>{canWebsite && webTab && <span className="font-normal text-gray-500"> · {webTab.label}</span>}</div>
@@ -246,23 +259,14 @@ export function PlantSheet({
       {!canWebsite ? (
         <div className="space-y-2">
           <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
-            {onSite ? `On the ${at.label} list${webTab ? `, in ${webTab.label}` : ''}.` : 'Not on a website list.'} <span className="text-gray-500">Only an admin can {onSite ? 'put it live or take it off' : 'put it on one'}.</span>
+            {onSite ? `On the ${at.label} list${webTab ? `, in ${webTab.label}` : ''}.` : 'Not on a website list.'} <span className="text-gray-500">Only an admin can {onSite ? 'take it off' : 'put it on one'}.</span>
           </p>
           {moves}
         </div>
       ) : (
         <div className="space-y-2">
           {webTab?.sub && <WebsiteTabChoices value={webTab.sub} busy={tabBusy} disabled={!!poolBusy || liveBusy} onPick={pickTab} />}
-          {badge?.confirm && (
-            <button
-              type="button" disabled={liveBusy || !!poolBusy || !!tabBusy || !!notYet} onClick={goLive}
-              className="w-full flex items-center justify-center gap-1.5 py-3 rounded-lg bg-emerald-600 active:bg-emerald-700 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {liveBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
-              {liveBusy ? 'Putting it on the website…' : isUp(item) ? 'Confirm — update it on the website' : 'Confirm — put it live on the website'}
-            </button>
-          )}
-          {badge?.confirm && notYet && <p className="text-xs text-amber-700">{notYet}</p>}
+          {liveButton}
           {moves}
           {web && isUp(item) && <p className="text-xs text-gray-500">Moving it takes it off {at.label} right away.</p>}
         </div>
@@ -353,6 +357,7 @@ export function PlantSheet({
             <EventChoices events={events} value={eventChosen ? openEvent?.id ?? null : undefined} busy={eventBusy} disabled={confirmBusy} onPick={pickEvent} />
             {eventHints}
           </Step>
+          {liveButton}
 
           <details className="border-t border-gray-100 pt-3">
             <summary className="text-sm font-medium text-gray-600 cursor-pointer select-none">More — photos, note, website, tag</summary>

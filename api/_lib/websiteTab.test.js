@@ -230,12 +230,13 @@ test('confirmed plants are published as the person saw them, and only those', as
   ]);
 });
 
-test('only an admin can put plants live, and only with what they saw', async () => {
+test('an admin or the CEO can put plants live, and only with what they saw', async () => {
   db.inventory_items = [ready('1')];
-  await assert.rejects(call({ action: 'pool-publish', plants: [seenOf(row('1'))] }, ceo), { status: 403 });
+  await assert.rejects(call({ action: 'pool-publish', plants: [seenOf(row('1'))] }, { ...ceo, role: 'packer' }), { status: 403 });
   await assert.rejects(call({ action: 'pool-publish', plants: [] }), { status: 400 });
   assert.equal((await call({ action: 'pool-publish', plants: [{ id: '1' }] })).skipped.length, 1);
   assert.deepEqual(published, []);
+  assert.deepEqual((await call({ action: 'pool-publish', plants: [seenOf(row('1'))] }, ceo)).live, ['1']);
 });
 
 test('the app keeps going until every confirmed plant is up, and stops when stuck', async () => {

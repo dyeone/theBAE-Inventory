@@ -12,7 +12,7 @@ import {
 const field = 'w-full px-3 py-2.5 rounded-lg border border-gray-300 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500';
 
 // One merch product, or a new one (product null). Saving keeps it here only;
-// "Make live" (admins) saves and puts it on the store exactly as shown.
+// "Make live" saves and puts it on the store exactly as shown.
 // onReload(): read the list again → products, after the store said no.
 export function MerchSheet({ product: given, isAdmin, connected, showToast, onSaved, onDeleted, onReload, onClose }) {
   const [product, setProduct] = useState(given);
@@ -107,7 +107,7 @@ export function MerchSheet({ product: given, isAdmin, connected, showToast, onSa
   };
 
   const badge = product && badgeOf(product);
-  const canLive = isAdmin && connected && (!live || dirty || product.state === 'changed' || product.error);
+  const canLive = connected && (!live || dirty || product.state === 'changed' || product.error);
 
   return (
     <Modal title={product ? product.name : 'New merch'} onClose={close} size="lg">
@@ -190,23 +190,21 @@ export function MerchSheet({ product: given, isAdmin, connected, showToast, onSa
               <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" /> <span className="min-w-0 break-words">{error}</span>
             </p>
           )}
-          <p className="text-xs text-gray-600">{footnote({ problem: dirty && problem, isAdmin, connected, live, missing, dirty, state: product?.state, stock: formStock(form) })}</p>
+          <p className="text-xs text-gray-600">{footnote({ problem: dirty && problem, connected, live, missing, dirty, state: product?.state, stock: formStock(form) })}</p>
           <div className="flex gap-2">
             <button
               type="button" onClick={save} disabled={locked || !!problem || !dirty}
-              className={`flex-1 py-3 rounded-xl font-semibold disabled:opacity-40 flex items-center justify-center gap-2 ${isAdmin ? 'border border-gray-300 text-gray-900 active:bg-gray-100' : 'bg-emerald-600 active:bg-emerald-700 text-white'}`}
+              className="flex-1 py-3 rounded-xl font-semibold disabled:opacity-40 flex items-center justify-center gap-2 border border-gray-300 text-gray-900 active:bg-gray-100"
             >
               {busy === 'save' && <Loader2 className="w-4 h-4 animate-spin" />} Save
             </button>
-            {isAdmin && (
-              <button
-                type="button" onClick={makeLive} disabled={locked || !!problem || missing.length > 0 || !canLive}
-                className="flex-1 py-3 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white font-semibold disabled:opacity-40 flex items-center justify-center gap-2"
-              >
-                {busy === 'live' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
-                {live ? 'Update website' : 'Make live'}
-              </button>
-            )}
+            <button
+              type="button" onClick={makeLive} disabled={locked || !!problem || missing.length > 0 || !canLive}
+              className="flex-1 py-3 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white font-semibold disabled:opacity-40 flex items-center justify-center gap-2"
+            >
+              {busy === 'live' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
+              {live ? 'Update website' : 'Make live'}
+            </button>
           </div>
         </div>
       </div>
@@ -284,9 +282,8 @@ function StockGrid({ form, setForm, disabled }) {
   );
 }
 
-function footnote({ problem, isAdmin, connected, live, missing, dirty, state, stock }) {
+function footnote({ problem, connected, live, missing, dirty, state, stock }) {
   if (problem) return problem;
-  if (!isAdmin) return 'Changes are saved here. An admin puts them on the website.';
   if (!connected) return 'The website isn\'t connected, so this can only be saved.';
   if (missing.length) return `It needs ${missing.join(' and ')} before it can go live.`;
   if (live && !dirty && state === 'live') return 'The website shows exactly this.';

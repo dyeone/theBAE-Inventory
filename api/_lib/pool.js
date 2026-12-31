@@ -67,9 +67,10 @@ function requireAdminUser(user) {
   if (!hasRole(user, 'admin')) throw fail(403, 'Only admins can do that');
 }
 
-// What's on the website is an admin's call: the CEO runs For Sale but
-// can't push plants to the website or take them off it (2026-11-20,
-// operator: "for ceo role, disable the push to website function").
+// Which plants are on a website's list is an admin's call: the CEO can't put
+// them on it or take them off (2026-11-20). What's on it, the CEO can make
+// live too (operator, 2026-12-31: "nigel can modify and make items go live
+// now") — see poolPublish.
 const runsWebsite = (user) => hasRole(user, 'admin');
 
 function idList(raw) {
@@ -376,14 +377,14 @@ export async function poolSet(req, res, user, brandId) {
 
 // POST { action: 'pool-publish', plants: [{ id, name, price, photos, videos }] }
 // The one way onto the website (operator, 2026-12-25: "everything need to be
-// manually confirmed then be live on website"): an admin confirmed these
+// manually confirmed then be live on website"): an admin or the CEO confirmed these
 // plants, so their listings go up — or, already up, get the plant's changes.
 // Each comes with what the person was looking at (listing name, price, how
 // many photos and videos); one that's different by now isn't published but
 // sent back to be looked at again. Works in time-boxed batches: `remaining`
 // ids still have to go.
 export async function poolPublish(req, res, user, brandId) {
-  if (!runsWebsite(user)) throw fail(403, 'Only an admin can put plants live on the website');
+  requireForSaleUser(user);
   if (!shopifyConfig(brandId)) throw fail(409, 'The website (Shopify) isn\'t connected for this brand yet');
   const list = Array.isArray(req.body?.plants) ? req.body.plants : [];
   const seen = new Map(list.filter((p) => p && typeof p.id === 'string').map((p) => [p.id, p]));
