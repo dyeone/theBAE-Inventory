@@ -1,6 +1,7 @@
 // For Sale tab rules on the client side. The server (api/_lib/pool.js,
 // api/_lib/shopify.js) is authoritative; these mirror it for display.
 import { canGoLive } from '../sales/liveStatus.js';
+import { stockOf } from './stock.js';
 
 // ONE pool (2026-11-19). A plant's salePool says which of its lists the plant
 // is on — always exactly one (see api/_lib/pool.js):
@@ -120,10 +121,10 @@ export function shopifyBadge(item, pausedSaleIds, connected) {
   if (!photosOf(item).length) return { tone: 'warn', label: 'Needs photo', detail: 'Add a photo, then confirm it' };
   // On the store once on any sales channel (publishedTo; `published` = the
   // Online Store only, before every channel counted — api/_lib/shopify.js).
-  if (sh.productId && sh.status === 'ACTIVE' && sh.qty === 1 && (sh.published || sh.publishedTo?.length)) {
+  if (sh.productId && sh.status === 'ACTIVE' && sh.qty > 0 && (sh.published || sh.publishedTo?.length)) {
     const behind = !!sh.pending || photosOf(item).join('\n') !== listedPhotos(sh).join('\n') || videosOf(item).join('\n') !== listedVideos(sh).join('\n')
-      || sh.price !== Number(item.listingPrice).toFixed(2);
-    return behind ? { tone: 'warn', label: 'Changes not live', detail: 'Buyers still see it as last confirmed — confirm to update it', confirm: true } : { tone: 'ok', label: 'Live', detail: 'Listed on the website' };
+      || sh.price !== Number(item.listingPrice).toFixed(2) || sh.qty < stockOf(item);
+    return behind ? { tone: 'warn', label: 'Changes not live', detail: 'Buyers still see it as last confirmed — confirm to update it', confirm: true } : { tone: 'ok', label: 'Live', detail: stockOf(item) > 1 ? `Listed on the website, ${stockOf(item)} in stock` : 'Listed on the website' };
   }
   return { tone: 'wait', label: 'Not live', detail: 'Buyers can\'t see it until it\'s confirmed', confirm: true };
 }
@@ -202,7 +203,7 @@ export function facebookPost(sale, items) {
     .sort((a, b) => String(a.saleCode || '').localeCompare(String(b.saleCode || ''), undefined, { numeric: true }))
     .map((i) => {
       const name = (i.listingDetails?.title || i.name || '').trim();
-      return `${i.saleCode ? `${i.saleCode} · ` : ''}${name}${priced(i) ? ` — ${money(i.listingPrice)}` : ''}`;
+      return `${i.saleCode ? `${i.saleCode} · ` : ''}${name}${priced(i) ? ` — ${money(i.listingPrice)}` : ''}${stockOf(i) > 1 ? ` (${stockOf(i)} available)` : ''}`;
     });
-  return [`${sale.name}`, '', ...lines, '', 'Comment the code to claim. Each plant is one of a kind — you get the exact plant pictured.'].join('\n');
+  return [`${sale.name}`, '', ...lines, '', `Comment the code to claim.${items.some((i) => stockOf(i) > 1) ? '' : ' Each plant is one of a kind — you get the exact plant pictured.'}`].join('\n');
 }

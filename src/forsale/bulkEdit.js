@@ -4,6 +4,8 @@
 // price, listing name and team note in one list, saved together. This file
 // is the logic — what the boxes start with and which plants a save changes.
 
+import { readStock, stockChange, stockOf } from './stock.js';
+
 // The listing name shown and edited: the listing title the Pre Sale tab
 // sets (listingDetails.title), else the plant's name. Both stores use it —
 // shopifyTitle in api/_lib/shopify.js, buildTitle in sales/palmstreetExport.js.
@@ -21,6 +23,7 @@ export function draftOf(item) {
   return {
     price: hasPrice(item) ? String(Number(item.listingPrice)) : '',
     title: listingName(item),
+    quantity: String(stockOf(item)),
     note: String(item?.staffNote || ''),
   };
 }
@@ -37,7 +40,7 @@ export function readPrice(s) {
 
 // The saves a set of edited boxes makes: one partial row per plant that
 // changed (only the fields that changed), and the plants whose boxes can't
-// be saved. drafts: Map id → { price, title, note } as typed.
+// be saved. drafts: Map id → { price, title, note, quantity } as typed.
 // notesOn: migration 0055 is in (staffNote exists).
 export function bulkChanges(items, drafts, { notesOn = true } = {}) {
   const rows = [];
@@ -63,6 +66,11 @@ export function bulkChanges(items, drafts, { notesOn = true } = {}) {
       // column is one value.
       const own = title === tidy(item?.name) ? '' : title;
       if (own !== tidy(details(item).title)) row.listingDetails = { ...details(item), title: own };
+    }
+    if (d.quantity !== undefined) {
+      const q = readStock(d.quantity);
+      if (Number.isNaN(q)) errors.push({ id: item.id, field: 'quantity', reason: 'quantity must be a whole number, 1 or more' });
+      else if (q !== stockOf(item)) Object.assign(row, stockChange(item, q));
     }
     if (notesOn) {
       const note = String(d.note ?? '').trim();

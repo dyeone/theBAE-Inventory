@@ -254,7 +254,7 @@ export function SalesUploadModal({ items, sales = [], onApply, onClose, platform
           const targetBox = ph ? ph.shipmentBoxId : effectiveBoxId;
           // Profit / margin are computed at display time from salePrice
           // and grossCost; nothing to persist beyond the sale price itself.
-          updates.push({
+          const sale = {
             id: inv.id,
             status: ph ? ph.status : 'sold',
             salePrice: finalPrice,
@@ -281,7 +281,13 @@ export function SalesUploadModal({ items, sales = [], onApply, onClose, platform
             // number that drifted (it.lotFix) — the file is the operator's
             // record, the system never changes a number on its own.
             ...(it.lineupIndex && (!inv.lotNumber || it.lotFix) ? { lotNumber: it.lineupIndex } : {}),
-          });
+          };
+          updates.push(sale);
+          // Quantity 2+ off a listing that had that many: the server gives each
+          // its own row (api/_lib/units.js). Price and fee count once.
+          for (let k = 0; k < (p.more || 0); k++) {
+            updates.push({ ...sale, salePrice: 0, orderShippingFee: null, ...(sale.refundedAmount ? { refundedAmount: 0, refundedAt: null } : {}) });
+          }
           if (ph) updates.push({ id: ph.id, deletedAt: now });
           plantBox = targetBox;
         } else if (p.kind === 'double_sale') {

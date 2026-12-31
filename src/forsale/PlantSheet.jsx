@@ -8,6 +8,7 @@ import { bulkChanges, draftOf, listingName, readPrice } from './bulkEdit.js';
 import { confirmation, confirmRow } from './confirm.js';
 import { EventChoices } from './EventChoices.jsx';
 import { isUp } from './publish.js';
+import { MAX_STOCK, readStock, savedRow, stockChange, stockOf } from './stock.js';
 import { WebsiteTabChoices } from './WebsiteTabChoices.jsx';
 import { canGoLive } from '../sales/liveStatus.js';
 
@@ -38,6 +39,10 @@ export function PlantSheet({
   const [nameBusy, setNameBusy] = useState(false);
   const [price, setPrice] = useState(item.listingPrice != null && Number(item.listingPrice) > 0 ? String(item.listingPrice) : '');
   const [priceBusy, setPriceBusy] = useState(false);
+  // The quantity box: what's typed, and the stock it was typed over — a sale
+  // meanwhile moves the box along unless something else was typed.
+  const [stock, setStock] = useState({ typed: null });
+  const [stockBusy, setStockBusy] = useState(false);
   const [note, setNote] = useState(item.staffNote || '');
   const [noteBusy, setNoteBusy] = useState(false);
   const savedNote = useRef(item.staffNote || '');
@@ -129,6 +134,28 @@ export function PlantSheet({
     }
   };
 
+  const inStock = stockOf(item);
+  const quantity = stock.typed ?? String(inStock);
+  const stockDirty = quantity.trim() !== String(inStock);
+  const saveStock = async () => {
+    const n = readStock(quantity);
+    if (Number.isNaN(n)) { showToast(`Quantity must be a whole number from 1 to ${MAX_STOCK}`, 'error'); return; }
+    if (n === inStock) { setStock({ typed: null }); return; }
+    setStockBusy(true);
+    try {
+      const row = { id: item.id, ...stockChange(item, n) };
+      await api.upsertItems([row]);
+      onMerged([savedRow(row)]);
+      setStock({ typed: null });
+      showToast(`${n} in stock`);
+      followShopify();
+    } catch (err) {
+      showToast(err.message || 'Could not save the quantity', 'error');
+    } finally {
+      setStockBusy(false);
+    }
+  };
+
   // The note saves on Save, when the box loses focus, and when the sheet
   // closes with it unsaved. Never exported — not in the Palmstreet CSV, not
   // on the website.
@@ -186,7 +213,7 @@ export function PlantSheet({
 
   const uploading = uploads.jobs.some((j) => j.itemId === item.id);
   // Why it can't be confirmed for the website this second.
-  const notYet = nameDirty || priceDirty ? (review ? 'Confirm the name and price below first.' : 'Save the name and price first.') : uploading ? 'Photos or videos are still uploading.' : '';
+  const notYet = stockDirty ? 'Save the quantity first.' : nameDirty || priceDirty ? (review ? 'Confirm the name and price below first.' : 'Save the name and price first.') : uploading ? 'Photos or videos are still uploading.' : '';
 
   // The boxes, in the order each role works in (see the return below).
   const noteBlock = (
@@ -337,14 +364,50 @@ export function PlantSheet({
       />
     </div>
   );
+  const quantityBlock = (
+    <div>
+      <div className="text-xs font-semibold text-gray-600 mb-1">Quantity <span className="font-normal text-gray-500">· how many you have to sell</span></div>
+      <div className="flex gap-2">
+        <button
+          type="button" aria-label="One less" disabled={stockBusy || !(readStock(quantity) > 1)}
+          onClick={() => setStock({ typed: String(readStock(quantity) - 1) })}
+          className="w-11 rounded-lg border border-gray-300 text-lg font-semibold text-gray-700 active:bg-gray-100 disabled:opacity-40"
+        >
+          −
+        </button>
+        <input
+          type="text" inputMode="numeric" value={quantity} aria-label="Quantity" disabled={stockBusy}
+          onChange={(e) => setStock({ typed: e.target.value })}
+          onKeyDown={(e) => { if (e.key === 'Enter') saveStock(); }}
+          className="input text-base text-center w-20"
+        />
+        <button
+          type="button" aria-label="One more" disabled={stockBusy || !(readStock(quantity) < MAX_STOCK)}
+          onClick={() => setStock({ typed: String(readStock(quantity) + 1) })}
+          className="w-11 rounded-lg border border-gray-300 text-lg font-semibold text-gray-700 active:bg-gray-100 disabled:opacity-40"
+        >
+          +
+        </button>
+        {(stockDirty || stockBusy) && (
+          <button
+            type="button" onClick={saveStock} disabled={stockBusy}
+            className="px-5 rounded-lg bg-emerald-600 active:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-40"
+          >
+            {stockBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save'}
+          </button>
+        )}
+      </div>
+      {inStock > 1 && <p className="mt-1 text-xs text-gray-500">Each one that sells takes one off, and the listing stays up until the last.</p>}
+    </div>
+  );
   const title = `${item.saleCode ? `${item.saleCode} · ` : ''}${listingName(item) || item.sku}`;
 
   // The CEO: look at the plant, then 1 name, 2 price, 3 sale event, Confirm.
   // Everything else on the plant is folded away below.
   if (review) {
-    const missing = !name.trim() ? 'Enter the name' : !(readPrice(price) > 0) ? 'Enter a price' : !eventChosen ? 'Pick a sale event' : '';
+    const missing = !name.trim() ? 'Enter the name' : !(readPrice(price) > 0) ? 'Enter a price' : !eventChosen ? 'Pick a sale event' : stockDirty ? 'Save the quantity first' : '';
     const leave = (go) => {
-      if ((nameDirty || priceDirty) && !window.confirm('Leave without confirming? The name or price you typed won\'t be saved.')) return;
+      if ((nameDirty || priceDirty || stockDirty) && !window.confirm('Leave without saving? What you typed here won\'t be saved.')) return;
       go();
     };
     return (
@@ -357,6 +420,7 @@ export function PlantSheet({
             <EventChoices events={events} value={eventChosen ? openEvent?.id ?? null : undefined} busy={eventBusy} disabled={confirmBusy} onPick={pickEvent} />
             {eventHints}
           </Step>
+          {quantityBlock}
           {liveButton}
 
           <details className="border-t border-gray-100 pt-3">
@@ -437,6 +501,7 @@ export function PlantSheet({
           </div>
         </div>
 
+        {quantityBlock}
         {noteBlock}
         {websiteBlock}
 

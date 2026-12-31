@@ -995,3 +995,128 @@ test('a plant whose listing was deleted leaves the website list without an error
   const r = await stockPass(state, { stockOnly: false });
   assert.deepEqual([quiet(state), r.errors, item.shopify], [[], [], {}]);
 });
+
+// ─── several in stock (units.js) ────────────────────────────────────────────
+
+const several = (quantity, shopify = {}) => ({ ...listedPlant({ publishedTo: [PUB(1), PUB(2), PUB(3), PUB(4)], qty: quantity, ...shopify }), quantity, saleCode: 'C154' });
+const lineOf = (n) => ({ nodes: [{ id: 'gid://shopify/LineItem/1', sku: 'B-PLANT-1', name: 'Set', quantity: n, currentQuantity: n, discountedTotalSet: { shopMoney: { amount: String(n * 100) } } }] });
+const soldRows = (state) => state.tables.inventory_items.filter((r) => r.status === 'sold');
+
+test('an order for 2 of 5: two rows in the box, 3 left, and nothing to confirm', async () => {
+  const state = scenario({ items: [several(5)], orders: [order({ lineItems: lineOf(2) })] });
+  const result = await pull(state);
+  assert.equal(result.soldIds.length, 2);
+  const [listing] = state.tables.inventory_items;
+  assert.deepEqual([listing.status, listing.quantity, listing.shopify.qty, listing.shopify.orderGid], ['available', 3, 3, undefined]);
+  const sold = soldRows(state);
+  assert.deepEqual(sold.map((r) => r.sku), ['B-PLANT-1-1', 'B-PLANT-1-2']);
+  assert.deepEqual(sold.map((r) => [r.salePrice, r.orderShippingFee, r.shopify.productId]), [[100, 10, undefined], [100, 0, undefined]]);
+  assert.equal(sold[0].shipmentBoxId, sold[1].shipmentBoxId);
+  // Read again: nothing more sells.
+  assert.deepEqual((await pull(state)).soldIds, []);
+  assert.equal(state.tables.inventory_items[0].quantity, 3);
+  assert.deepEqual(problems(state), []);
+});
+
+test('both go out as one shipped line', async () => {
+  const fo = fulfillmentOrder();
+  fo.fulfillmentOrders.nodes[0].lineItems.nodes[0] = { id: 'gid://shopify/FulfillmentOrderLineItem/1', remainingQuantity: 2, lineItem: { id: 'gid://shopify/LineItem/1', sku: 'B-PLANT-1' } };
+  const state = scenario({ items: [several(5)], orders: [order({ lineItems: lineOf(2) })], fo });
+  await pull(state);
+  state.tables.shipments[0].id = soldRows(state)[0].shipmentBoxId;
+  await pull(state);
+  assert.deepEqual(requests(state, 'Ful')[0].variables.fulfillment.lineItemsByFulfillmentOrder[0].fulfillmentOrderLineItems, [{ id: 'gid://shopify/FulfillmentOrderLineItem/1', quantity: 2 }]);
+  assert.ok(soldRows(state).every((r) => r.shopify.fulfilledAt));
+});
+
+test('the last ones: the listing itself sells, and one too many is said', async () => {
+  const state = scenario({ items: [several(2)], orders: [order({ lineItems: lineOf(3) })] });
+  assert.equal((await pull(state)).soldIds.length, 2);
+  assert.deepEqual(state.tables.inventory_items.map((r) => [r.status, r.quantity]), [['sold', 1], ['sold', 1]]);
+  assert.match(problems(state)[0].message, /bought 3 of C154, but only 2 were left/);
+});
+
+test('reading an order that stopped half way sells just the rest', async () => {
+  const state = scenario({ items: [several(5)], orders: [order({ lineItems: lineOf(3) })] });
+  await pull(state);
+  const gone = soldRows(state).at(-1);
+  state.tables.inventory_items = state.tables.inventory_items.filter((r) => r !== gone);
+  assert.equal((await pull(state)).soldIds.length, 1);
+  assert.equal(soldRows(state).length, 3);
+});
+
+test('one of two refunded is said once', async () => {
+  const state = scenario({ items: [several(5)], orders: [order({ lineItems: lineOf(2) })] });
+  await pull(state);
+  state.orders[0].lineItems.nodes[0].currentQuantity = 1;
+  await pull(state);
+  await pull(state);
+  assert.equal(problems(state).length, 1);
+  assert.match(problems(state)[0].message, /1 of 2 "Set" was refunded/);
+});
+
+// A store that really counts: compares, refuses a stale one, and can sell.
+async function storePass(state, { publish = false, stock }) {
+  current = state;
+  state.stock = stock;
+  state.tables.sales ||= [];
+  if (!state.tables.app_settings.length) state.tables.app_settings.push({ id: 'shopify:bae', data: { locationId: 'gid://shopify/Location/1' } });
+  const fetchMock = mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { query, variables } = JSON.parse(options.body);
+    const operation = query.match(/(?:query|mutation)\s+(\w+)/)?.[1];
+    state.requests.push({ operation, variables });
+    let data = labelAnswer(state, operation, variables)?.data;
+    if (data) { /* species, brand, deleted products */ }
+    else if (operation === 'Pubs') data = { publications: { nodes: copy(PUBLICATIONS) } };
+    else if (operation === 'Stock') data = { inventoryItem: { inventoryLevel: { quantities: [{ quantity: state.stock }] } } };
+    else if (operation === 'Qty') {
+      const { quantity, changeFromQuantity: from } = variables.input.quantities[0];
+      const stale = from != null && from !== state.stock;
+      if (!stale) state.stock = quantity;
+      data = { inventorySetQuantities: { userErrors: stale ? [{ code: 'CHANGE_FROM_QUANTITY_STALE', message: 'stale' }] : [] } };
+    } else if (operation === 'Upd') data = { productUpdate: { product: {}, userErrors: [] } };
+    else assert.fail(`Unexpected operation ${operation}`);
+    return new Response(JSON.stringify({ data }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+  try { return await reconcileShopify('bae', { itemIds: ['plant-1'], publish }); } finally { fetchMock.mock.restore(); }
+}
+
+test('more in stock waits for a person; fewer goes to the store at once', async () => {
+  const up = scenario({ items: [{ ...several(1, { fp: 'old' }), quantity: 5 }] });
+  await storePass(up, { stock: 1 });
+  assert.equal(up.stock, 1);
+  assert.equal(up.tables.inventory_items[0].shopify.pending, true);
+  await storePass(up, { stock: 1, publish: true });
+  assert.equal(up.stock, 5);
+  const sh = up.tables.inventory_items[0].shopify;
+  assert.deepEqual([sh.qty, sh.pending, sh.several], [5, undefined, true]);
+  assert.match(requests(up, 'Upd').at(-1).variables.product.descriptionHtml, /one like the one pictured/);
+
+  const down = scenario({ items: [{ ...several(5), quantity: 2 }] });
+  await storePass(down, { stock: 5 });
+  assert.equal(down.stock, 2);
+  assert.equal(down.tables.inventory_items[0].shopify.qty, 2);
+});
+
+test('selling down to the last one leaves nothing to confirm', async () => {
+  const state = scenario({ items: [{ ...several(1), quantity: 2 }], orders: [order({ lineItems: lineOf(1) })] });
+  await storePass(state, { stock: 1, publish: true });
+  await pull(state);
+  await storePass(state, { stock: 1 });
+  const [listing] = state.tables.inventory_items;
+  assert.deepEqual([listing.quantity, listing.shopify.qty, listing.shopify.pending], [1, 1, undefined]);
+});
+
+test('sales the app hasn\'t read yet are never sold twice', async () => {
+  // 5 there, the store sold 1 (4 left), and a person makes it 10.
+  const state = scenario({ items: [{ ...several(5), quantity: 10 }], orders: [order({ lineItems: lineOf(1) })] });
+  await storePass(state, { stock: 4, publish: true });
+  assert.equal(state.stock, 9);
+  await pull(state);
+  const [listing] = state.tables.inventory_items;
+  assert.deepEqual([listing.quantity, listing.shopify.qty], [9, 9]);
+  // The store has MORE (a cancelled order put one back): the app's count wins.
+  const more = scenario({ items: [{ ...several(4), quantity: 6 }] });
+  await storePass(more, { stock: 5, publish: true });
+  assert.equal(more.stock, 6);
+});

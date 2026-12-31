@@ -6,9 +6,9 @@ const plant = (over = {}) => ({ id: 'p1', sku: 'B-ANT-1', name: 'Anthurium Rose 
 const run = (items, drafts, opts) => bulkChanges(items, new Map(drafts), opts);
 
 test('boxes start with what the plant has', () => {
-  assert.deepEqual(draftOf(plant()), { price: '75', title: 'Anthurium Rose Belle', note: '' });
+  assert.deepEqual(draftOf(plant()), { price: '75', title: 'Anthurium Rose Belle', quantity: '1', note: '' });
   assert.deepEqual(draftOf(plant({ listingPrice: null, staffNote: 'top shelf', listingDetails: { title: 'Rose Belle (B)' } })),
-    { price: '', title: 'Rose Belle (B)', note: 'top shelf' });
+    { price: '', title: 'Rose Belle (B)', quantity: '1', note: 'top shelf' });
   assert.equal(listingName(plant({ listingDetails: { title: '   ' } })), 'Anthurium Rose Belle');
 });
 

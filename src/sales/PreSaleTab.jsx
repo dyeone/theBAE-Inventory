@@ -16,6 +16,7 @@ import { canGoLive } from './liveStatus.js';
 import { lotNum, compareLineup, stampStaged } from './lineupOrder.js';
 import { RenumberAllModal } from './RenumberAllModal.jsx';
 import { shownLot } from '../packing/listingNumber.js';
+import { stockOf, unitOf } from '../forsale/stock.js';
 import { photoForUpload } from '../forsale/media.js';
 
 // Pre Sale — stage individual inventory items into an upcoming sale event's
@@ -332,6 +333,7 @@ export function PreSaleTab({
       if (ids.has(it.id) || it.deletedAt || isPlaceholder(it)) continue;
       const sid = effSaleId(it);
       const other = sid ? saleOf.get(sid) : null;
+      if (ids.has(unitOf(it)?.id)) continue;   // sold off a listing in this lineup: same number
       if (it.status === 'sold' && !it.packedAt) {
         const n = shownLot(it);
         if (n != null && !m.has(n)) m.set(n, `${it.sku} is sold with that number and waiting to ship${other ? ` (${other.name})` : ''}`);
@@ -1351,6 +1353,7 @@ function PreSaleRow({ item, number, numbered, busy, showToast, sellerName, selec
   const detailsPayload = () => ({
     listingPrice: numOrNull(form.price),
     quantity: parseInt(form.quantity, 10) || 1,
+    quantityFrom: stockOf(item),
     imageUrl: form.imageUrl?.trim() || null,
     listingDetails: {
       ...(d.confirmed ? { confirmed: d.confirmed } : {}),   // the CEO's check (forsale/confirm.js)

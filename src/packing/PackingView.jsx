@@ -34,7 +34,8 @@ import { buildNigelShippingRows, downloadNigelShippingCsv } from './nigelExport.
 import { buildTagRows, downloadTagsXlsx, needsTag, TAG_PRICE_MIN } from './tagList.js';
 import { ShippingSlipSheet } from '../labels/ShippingSlipSheet.jsx';
 import { shortBoxCode, normalizeBoxCode, normalizeSku, isBoxCode } from '../labels/boxCode.js';
-import { findBySaleCode } from '../forsale/saleCode.js';
+import { scannedSku } from './unitScan.js';
+import { unitOf } from '../forsale/stock.js';
 import { tracksMatch, looksLikeTracking } from '../labels/tracking.js';
 import { boxHoldState, boxHasHoldItem, boxIsLocalPickup, isLocalPickupText, weekHoldUntil } from './holdInfo.js';
 import { findDupeLots } from './dupeLots.js';
@@ -210,7 +211,7 @@ export function PackingView({
       handleScannedTracking(trimmed);
     } else {
       // A typed For Sale code ("KM42") stands for its plant's SKU.
-      const sku = findBySaleCode(inventoryItems, trimmed)?.sku || trimmed;
+      const sku = scannedSku(inventoryItems, trimmed);
       handleScannedItemSku(sku);
       setScanFeedback({ kind: 'item', text: sku.toUpperCase() });
     }
@@ -822,7 +823,7 @@ export function PackingView({
       // letters).
       if (i.lotNumber && String(i.lotNumber).trim().toLowerCase() === searchLower) return true;
       // For Sale code ("A27") — exact too.
-      if (i.saleCode && String(i.saleCode).trim().toLowerCase() === searchLower) return true;
+      if (String(i.saleCode || unitOf(i)?.code || '').trim().toLowerCase() === searchLower) return true;
     }
     return false;
   };

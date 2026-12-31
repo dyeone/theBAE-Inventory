@@ -40,6 +40,7 @@
 // showed Available and their own QR labels scanned as "not in a box".
 // Palmstreet gives every purchased line its own order # (4,177 BAE orders,
 // 14 with more than one line), so "this order #" is the line's identity.
+import { stockOf, unitOf } from '../forsale/stock.js';
 import { normalizeSku } from '../labels/boxCode.js';
 import { boxPlatform } from '../packing/platform.js';
 import { namesAgree } from '../packing/nameMatch.js';
@@ -149,15 +150,20 @@ export function planValidation(boxes, items, { platform = 'palmstreet', sales = 
   const live = (items || []).filter((i) => !i.deletedAt);
   const bySku = new Map();
   const byOrder = new Map();
-  const byLot = new Map();      // lineup number → plants (not synthetic rows)
+  const byLot = new Map();      // lineup number → plants (not synthetic rows, nor ones sold off a listing: the listing stands for them)
   const saleDate = new Map((sales || []).map((s) => [s.id, Date.parse(s.date || '')]));
   for (const i of live) {
     const k = normalizeSku(i.sku);
     if (k) {
-      if (!bySku.has(k)) bySku.set(k, []);
-      bySku.get(k).push(i);
+      // One sold off a listing of several answers to the listing's SKU too —
+      // that's the one in the file.
+      const from = normalizeSku(unitOf(i)?.sku || '');
+      for (const key of from && from !== k ? [k, from] : [k]) {
+        if (!bySku.has(key)) bySku.set(key, []);
+        bySku.get(key).push(i);
+      }
     }
-    if (i.lotNumber != null && i.lotNumber !== '' && !isSynthetic(i)) {
+    if (i.lotNumber != null && i.lotNumber !== '' && !isSynthetic(i) && !unitOf(i)) {
       const n = String(i.lotNumber);
       if (!byLot.has(n)) byLot.set(n, []);
       byLot.get(n).push(i);
@@ -200,7 +206,15 @@ export function planValidation(boxes, items, { platform = 'palmstreet', sales = 
   const claimed = new Set();
   const claimedBy = new Map();   // row id → the line that took it
   let current = null;            // the line being resolved
-  const take = (row) => { claimed.add(row.id); if (current) claimedBy.set(row.id, current); return row; };
+  // A listing with several in stock is taken one at a time, until the last.
+  const stockLeft = new Map(live.filter((i) => IN_STOCK.has(i.status) && !i.shipmentBoxId && stockOf(i) > 1).map((i) => [i.id, stockOf(i)]));
+  const take = (row) => {
+    const left = (stockLeft.get(row.id) ?? 1) - 1;
+    if (stockLeft.has(row.id)) stockLeft.set(row.id, left);
+    if (left <= 0) claimed.add(row.id);
+    if (current) claimedBy.set(row.id, current);
+    return row;
+  };
   const free = (row) => !!row && !claimed.has(row.id);
   const landOn = (row) => (isShipped(row) || isRefunded(row) ? 'same_shipment' : 'topup');
   const bySynth = new Map(live.filter(isSynthetic).map((i) => [normalizeSku(i.sku), i]));
@@ -410,6 +424,14 @@ export function planValidation(boxes, items, { platform = 'palmstreet', sales = 
       const linked = (byOrder.get(L.ord) || []).filter((i) => i !== p.item && !isSynthetic(i)
         && !claimed.has(i.id) && (!boxId || i.shipmentBoxId === boxId)).length;
       units = Math.max(0, units - linked);
+    }
+    // More of the same listing: they're real plants too, not placeholders.
+    if (units > 0 && real && !L.extraRow && p.kind !== 'topup' && stockLeft.get(p.item.id) > 0) {
+      const more = Math.min(units, stockLeft.get(p.item.id));
+      current = L;
+      for (let k = 0; k < more; k++) take(p.item);
+      p.more = more;
+      units -= more;
     }
     if (units > 0 && real) p.extra = { units, row: L.extraRow || null };
     p.lineKey = L.lineKey;
