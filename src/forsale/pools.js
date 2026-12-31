@@ -107,7 +107,7 @@ function listedVideos(sh) {
 
 // What a website plant's listing is doing, for its card. Mirrors
 // desiredListing() in api/_lib/shopify.js plus the stored sync state.
-// Nothing goes up or changes there until an admin confirms it: `confirm` = this
+// Nothing goes up or changes there until someone confirms it: `confirm` = this
 // plant can be confirmed now (it's ready and not up, or up with changes).
 // pausedSaleIds: pauseSaleIdSet(sales). tone: 'ok' | 'wait' | 'warn' | 'error'
 export function shopifyBadge(item, pausedSaleIds, connected) {
@@ -144,6 +144,9 @@ export function readiness(item) {
   if (!priced(item)) missing.push('price');
   return missing;
 }
+// What its card asks for. A website listing goes live without a video
+// (operator, 2026-12-31), so there it isn't called missing.
+export const needsOf = (item) => readiness(item).filter((m) => m !== 'video' || !(onWebsite(item) || item.salePool === ON_BOYGARDENING));
 
 export const money = (n) => {
   const v = Number(n);

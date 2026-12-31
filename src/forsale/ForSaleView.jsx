@@ -58,12 +58,12 @@ const FILTERS = {
     { id: 'all', label: 'All' },
     { id: 'notlive', label: 'Not live yet' },
     { id: 'photo', label: 'Needs photo' },
-    { id: 'video', label: 'Needs video' },
+    { id: 'video', label: 'No video' },   // it can go live without one
     { id: 'price', label: 'Needs price' },
   ],
 };
 // Nothing is live on these to filter by.
-FILTERS.boygardening = FILTERS.palmstreet;
+FILTERS.boygardening = FILTERS.website.filter((f) => f.id !== 'notlive');
 FILTERS.facebook = FILTERS.palmstreet;
 
 // The For Sale tab: plants ready to sell, in ONE pool (2026-11-19), each
@@ -74,13 +74,14 @@ FILTERS.facebook = FILTERS.palmstreet;
 // event, Tags, Remove, or move them to another list. BAE's website lists have
 // tabs of their own by type of plant, and
 // under Anthurium by where they come from (websiteTabs.js): anthuriums added
-// on one of those go in it. What's on the website is an admin's call (the CEO
-// runs the rest of the tab, 2026-11-20, and confirms each plant's name, price
+// on one of those go in it. Which plants are on a website's list is an admin's
+// call (the CEO runs the rest of the tab, 2026-11-20, makes live what's on it,
+// 2026-12-31, and confirms each plant's name, price
 // and event, 2026-12-18 — confirm.js).
 // Plus a calendar of sale events to put plants into. Phone first. Adding plants goes straight on to their photos
 // (MediaWalkthrough); every upload runs in the tab's background uploader
-// (useMediaUploads). Nothing goes on the website, or changes there, until an
-// admin confirms it (2026-12-25): PublishSheet, or the button in PlantSheet.
+// (useMediaUploads). Nothing goes on the website, or changes there, until
+// someone confirms it (2026-12-25): PublishSheet, or the button in PlantSheet.
 export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties, sellers, onSellerAdded, onReloadSellers, showToast, onItemsMerged, onPrintLabels, onSaveSale }) {
   // 'pools' (before the two lists) opens on Palmstreet.
   const [storedView, setViewRaw] = useStored('forsale.view', 'palmstreet', TABS);
@@ -128,7 +129,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   // Tags always print in code order (A1, A2, A3 …) so the packer can peel
   // them off in the order the pots stand, whatever order the list shows.
   const printTags = useCallback((its) => onPrintLabels(sortByCode(its)), [onPrintLabels]);
-  const canWebsite = !!isAdmin;   // the server checks too (api/_lib/pool.js)
+  const canWebsite = !!isAdmin;   // on and off the website lists; the server checks too (api/_lib/pool.js)
   // Migration 0055: several videos per plant + the team note (assumed in
   // until the status read says otherwise — the server copes either way).
   const notesOn = status?.notesMigrated !== false;
@@ -238,7 +239,7 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
     return () => { clearTimeout(first); clearInterval(id); };
   }, [shopifyOn, runSync]);
 
-  // An admin confirmed these: put them on the website as they stand. true =
+  // Someone confirmed these: put them on the website as they stand. true =
   // all of them went.
   const publish = useCallback(async (list, onProgress) => {
     try {
@@ -422,9 +423,9 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   // meanwhile drops out.
   const picked = useMemo(() => tabItems.filter((i) => sel.has(i.id)), [tabItems, sel]);
   const pickedAnth = picked.filter(isAnthurium);
-  // Ready for an admin to confirm for the website: not up, or up with changes.
+  // Ready to confirm for the website: not up, or up with changes.
   // One still uploading waits for its photos.
-  const canConfirm = (i) => canWebsite && onWebsite(i) && !uploadingIds.has(i.id) && !!shopifyBadge(i, pausedSaleIds, shopifyOn).confirm;
+  const canConfirm = (i) => onWebsite(i) && !uploadingIds.has(i.id) && !!shopifyBadge(i, pausedSaleIds, shopifyOn).confirm;
   const toPublish = tab === 'website' ? shown.filter(canConfirm) : [];
   const pickedPublish = picked.filter(canConfirm);
   // Every plant shown that's ready, in one go. Still a person's decision: it
@@ -626,8 +627,8 @@ export function ForSaleView({ items, sales, isBae, isAdmin, userName, varieties,
   };
 
   const subtitle = view === 'calendar' ? 'Sale events — put plants into them.'
-    : onMerch ? `Merch for ${list.label}. Nothing goes live until an admin confirms it.`
-    : list.site ? `Plants for ${list.label}. ${tab === 'website' ? 'Nothing goes live until an admin confirms it.' : 'They wait here until that website is connected.'}`
+    : onMerch ? `Merch for ${list.label}. Nothing goes live until you make it live.`
+    : list.site ? `Plants for ${list.label}. ${tab === 'website' ? 'Nothing goes live until you make it live.' : 'They wait here until that website is connected.'}`
       : tab === 'facebook' ? 'Plants to post on Facebook. Copy the post and paste it there.'
         : `Plants for Palmstreet — the CSV and sale events${canWebsite ? '. Select some to move them to another list' : ''}.`;
 

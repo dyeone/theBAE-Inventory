@@ -71,6 +71,7 @@ const answer = (op, v, query) => {
     if (!p) shop.products.push(p = { id: `P${++seq}`, variants: [], media: [] });
     if (v.input.status) p.status = v.input.status;
     p.title = v.input.title;
+    p.vendor = v.input.vendor ?? p.vendor ?? 'theBAE';
     p.options = v.input.productOptions.map((o) => [o.name, ...o.values.map((x) => x.name)]);
     const combos = v.input.variants.map((n) => JSON.stringify(n.optionValues));
     assert.equal(new Set(combos).size, combos.length);
@@ -165,13 +166,26 @@ test('an edit to a live product waits for an admin, and updates the same product
   assert.deepEqual([shop.products.length, shop.products[0].title], [1, 'Better shirt']);
 });
 
-test('the CEO edits only; other roles and the other brand see nothing', async () => {
+test('the brand is the vendor and a tag on the store, also when it is changed later', async () => {
+  const p = await goLive();
+  const of = () => [shop.products[0].vendor, shop.products[0].tags];
+  assert.deepEqual(of(), ['theBAE', ['Merch', 'theBAE']]);
+  const sizes = p.sizes.map((s) => ({ ...s, seen: s.stock }));
+  const saved = (await call('merch-save', { no: 1, rev: p.rev, product: shirt({ brand: 'BoyGardening', sizes }) })).product;
+  assert.deepEqual([saved.brand, saved.state], ['BoyGardening', 'changed']);
+  await call('merch-publish', { no: 1, rev: saved.rev });
+  assert.deepEqual(of(), ['BoyGardening', ['Merch', 'BoyGardening']]);
+});
+
+test('the CEO edits and makes live, but doesn\'t add, take off or delete; other roles and the other brand see nothing', async () => {
   const p = await saveNew();
-  for (const a of ['merch-publish', 'merch-off', 'merch-delete']) await assert.rejects(call(a, { no: 1, rev: p.rev }, ceo), denied(403, /Only an admin/));
+  for (const a of ['merch-off', 'merch-delete']) await assert.rejects(call(a, { no: 1, rev: p.rev }, ceo), denied(403, /Only an admin/));
   await assert.rejects(call('merch-save', { product: shirt() }, ceo), denied(403, /Only an admin/));
   await assert.rejects(call('merch-list', {}, { roles: ['packer'] }, { method: 'GET' }), denied(403, /admins and the CEO/));
   await assert.rejects(call('merch-list', {}, admin, { method: 'GET', brand: 'bae-gin' }), denied(400, /theBAE/));
+  await assert.rejects(call('merch-publish', { no: 1, rev: p.rev }, { roles: ['packer'] }), denied(403, /admins and the CEO/));
   assert.equal(shop.ops.length, 0);
+  assert.equal((await call('merch-publish', { no: 1, rev: p.rev }, ceo)).product.state, 'live');
 });
 
 test('it needs a price and a photo to go live', async () => {

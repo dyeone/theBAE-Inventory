@@ -7,8 +7,8 @@ import { badgeOf, stockText } from './merch.js';
 
 // The Merch tab of theBAE Website: shirts, mugs, stickers — things with stock
 // rather than one-off plants (api/_lib/merch.js). Nothing here goes on the
-// store, or changes there, until an admin says so on the product; the CEO
-// edits what's there. onCount(n): how many there are, for the tab.
+// store, or changes there, until someone makes it live on the product. The CEO
+// edits and makes live what's there; admins also add, take off and delete. onCount(n): how many there are, for the tab.
 export function MerchSection({ isAdmin, showToast, onCount }) {
   const [products, setProducts] = useState(null);
   const [connected, setConnected] = useState(true);

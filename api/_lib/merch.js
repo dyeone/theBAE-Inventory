@@ -10,7 +10,7 @@
 //     shopify: { productId, status, fp, sizes: { [size id]: { variantId, inventoryItemId, qty } }, … } }
 //
 // The same rule as plants: NOTHING GOES UP OR CHANGES on the store until an
-// admin says so (merch-publish, one product at a time, naming the `rev` they
+// admin or the CEO says so (merch-publish, one product at a time, naming the `rev` they
 // were looking at). The one thing that comes back by itself is stock: a size's
 // `qty` is what the store last had, so whatever it moved by since (sales,
 // refunds, a hand edit in Shopify) is added to `stock` — never overwritten —
@@ -239,6 +239,7 @@ async function writeProduct(cfg, p) {
       title: p.name,
       descriptionHtml: paragraphs(p.description.split(/\n+/).filter((l) => l.trim())),
       productType: 'Merch',
+      vendor: p.brand,   // left out, Shopify puts the shop's own name
       ...(sh.productId ? {} : { status: 'DRAFT' }),
       ...(samePhotos ? {} : { files: p.photos.map((url) => (files[url] ? { id: files[url] } : { originalSource: url, contentType: 'IMAGE', alt: p.name })) }),
       productOptions: options.map(([name, of], i) => ({ name, position: i + 1, values: [...new Set(p.sizes.map(of))].map((v) => ({ name: v })) })),
@@ -393,7 +394,6 @@ export async function handleMerch(action, req, res, user, brandId) {
   }
 
   if (action === 'merch-publish') {
-    adminOnly('put merch live on the website');
     try {
       return reply(await withStore(brandId, user, (cfg, state) => putUp(cfg, state, brandId, b.no, b.rev, user)));
     } catch (e) {
